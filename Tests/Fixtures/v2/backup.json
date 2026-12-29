@@ -1,0 +1,75 @@
+{
+  "Version": 1,
+  "ExportedUtc": "2026-12-29T10:04:42.5688359Z",
+  "Rules": [
+    {
+      "Kind": "DefaultApp",
+      "Name": "PDF",
+      "Enabled": true,
+      "Mode": "Monitor",
+      "Action": "Restore",
+      "IntervalSeconds": 60,
+      "Priority": 0,
+      "MinOs": "Win7",
+      "MaxOs": "Win11",
+      "Extensions": [
+        ".pdf"
+      ],
+      "ProgIdMap": {
+        ".pdf": "Reader"
+      },
+      "ManageOpenWith": true,
+      "ManageFileAssociation": true
+    },
+    {
+      "Kind": "DefaultApp",
+      "Name": "PDF2",
+      "Enabled": true,
+      "Mode": "Monitor",
+      "Action": "Restore",
+      "IntervalSeconds": 60,
+      "Priority": 0,
+      "MinOs": "Win7",
+      "MaxOs": "Win11",
+      "Extensions": [
+        ".pdf"
+      ],
+      "ProgId": "Another",
+      "ManageOpenWith": true,
+      "ManageFileAssociation": true
+    },
+    {
+      "Kind": "NameSpace",
+      "Name": "Demo cloud",
+      "Enabled": true,
+      "Mode": "Monitor",
+      "Action": "Delete",
+      "IntervalSeconds": 60,
+      "Priority": 0,
+      "MinOs": "Win7",
+      "MaxOs": "Win11",
+      "PathPatterns": [],
+      "NameSpaceMatchType": "DisplayName",
+      "MatchPattern": "Demo",
+      "DeleteScope": "NameSpaceOnly",
+      "RefreshShell": false
+    },
+    {
+      "Kind": "CustomRegistry",
+      "Name": "Color",
+      "Enabled": true,
+      "Mode": "Monitor",
+      "Action": "Restore",
+      "IntervalSeconds": 60,
+      "Priority": 0,
+      "MinOs": "Win7",
+      "MaxOs": "Win11",
+      "KeyPatterns": [
+        "HKCU\\Software\\Example"
+      ],
+      "ValueName": "Color",
+      "ValueMatchType": "AnyChange",
+      "OnMismatch": "Restore"
+    }
+  ]
+}

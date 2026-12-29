@@ -1,0 +1,90 @@
+[
+  {
+    "$type": "EverDefault.Core.Model.DefaultAppRule, EverDefault.Core",
+    "Module": 1,
+    "Extensions": [
+      ".pdf"
+    ],
+    "Protocols": [],
+    "ProgIdMap": {
+      ".pdf": "Reader"
+    },
+    "ManageOpenWith": true,
+    "ManageFileAssociation": true,
+    "Id": "8fa0af0e-a1fd-4499-8cde-c36fea0ad214",
+    "Name": "PDF",
+    "Enabled": true,
+    "Mode": 0,
+    "IntervalSeconds": 60,
+    "Action": 1,
+    "Priority": 0,
+    "MinOs": 1,
+    "MaxOs": 4,
+    "CreatedUtc": "2026-12-29T10:04:42.250122Z",
+    "UpdatedUtc": "2026-12-29T10:04:42.250122Z"
+  },
+  {
+    "$type": "EverDefault.Core.Model.DefaultAppRule, EverDefault.Core",
+    "Module": 1,
+    "Extensions": [
+      ".pdf"
+    ],
+    "Protocols": [],
+    "ProgId": "Another",
+    "ProgIdMap": {},
+    "ManageOpenWith": true,
+    "ManageFileAssociation": true,
+    "Id": "33bd0cc0-c99a-4eb9-b9b6-7f98cbd713b7",
+    "Name": "PDF2",
+    "Enabled": true,
+    "Mode": 0,
+    "IntervalSeconds": 60,
+    "Action": 1,
+    "Priority": 0,
+    "MinOs": 1,
+    "MaxOs": 4,
+    "CreatedUtc": "2026-12-29T10:04:42.250122Z",
+    "UpdatedUtc": "2026-12-29T10:04:42.250122Z"
+  },
+  {
+    "$type": "EverDefault.Core.Model.NameSpaceRule, EverDefault.Core",
+    "Module": 2,
+    "PathPatterns": [],
+    "MatchType": 1,
+    "MatchPattern": "Demo",
+    "DeleteScope": 0,
+    "RefreshShell": false,
+    "Id": "013811ac-f478-4ad8-8f05-7282e12fbb70",
+    "Name": "Demo cloud",
+    "Enabled": true,
+    "Mode": 0,
+    "IntervalSeconds": 60,
+    "Action": 2,
+    "Priority": 0,
+    "MinOs": 1,
+    "MaxOs": 4,
+    "CreatedUtc": "2026-12-29T10:04:42.250122Z",
+    "UpdatedUtc": "2026-12-29T10:04:42.250122Z"
+  },
+  {
+    "$type": "EverDefault.Core.Model.CustomRegistryRule, EverDefault.Core",
+    "Module": 3,
+    "KeyPatterns": [
+      "HKCU\\Software\\Example"
+    ],
+    "ValueName": "Color",
+    "MatchType": 0,
+    "OnMismatch": 1,
+    "Id": "363e782f-eda9-4751-b94a-6b9c0c1b9b54",
+    "Name": "Color",
+    "Enabled": true,
+    "Mode": 0,
+    "IntervalSeconds": 60,
+    "Action": 1,
+    "Priority": 0,
+    "MinOs": 1,
+    "MaxOs": 4,
+    "CreatedUtc": "2026-12-29T10:04:42.250122Z",
+    "UpdatedUtc": "2026-12-29T10:04:42.250122Z"
+  }
+]

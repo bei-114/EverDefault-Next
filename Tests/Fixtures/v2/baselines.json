@@ -1,0 +1,13 @@
+[
+  {
+    "$type": "EverDefault.Core.Model.BaselineRecord, EverDefault.Core",
+    "RuleId": "363e782f-eda9-4751-b94a-6b9c0c1b9b54",
+    "KeyPath": "HKCU\\Software\\Example",
+    "ValueName": "Color",
+    "Exists": true,
+    "ValueKind": "String",
+    "Data": "blue",
+    "KeyLastWriteTimeUtc": 0,
+    "CapturedUtc": "2026-12-29T10:04:42.250122Z"
+  }
+]

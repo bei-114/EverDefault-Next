@@ -1,0 +1,17 @@
+{
+  "$type": "EverDefault.Core.Model.AppSettings, EverDefault.Core",
+  "MonitoringEnabled": true,
+  "OnboardingCompleted": false,
+  "ShowNotifications": true,
+  "NotifyOnFailure": true,
+  "AdvancedMode": false,
+  "RunAtStartup": true,
+  "HideToTrayOnStartup": false,
+  "CheckForUpdates": true,
+  "UpdateCheckInterval": 1,
+  "Theme": 0,
+  "OsOverride": 0,
+  "LogRetentionDays": 30,
+  "TargetUserScope": 1,
+  "ServiceAuthorizedSids": []
+}
