@@ -73,7 +73,7 @@ public partial class MainWindow
         var reason = rule switch
         {
             DefaultAppRule => "请在 Windows 设置中选择默认应用，返回后台页面后点击“立即检查”。",
-            NameSpaceRule => "此版本只观察资源管理器入口，不删除系统项。",
+            NameSpaceRule => "后台只观察入口。要手动移除或恢复当前用户的普通入口，请从主页打开入口管理。",
             _ when _worker?.Version != _protectionVersion => "活动版本已变化，请从后台重新打开。",
             _ when _worker.Paused || ItemPaused(rule) || row.State is ReviewState.Conflict or
                 ReviewState.Blocked or ReviewState.Disabled => "请先处理暂停、停用或冲突状态，再重新检查。",

@@ -2,11 +2,11 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="整理资源管理器入口" Width="790" Height="630" MinWidth="660" MinHeight="480"
+        Title="整理资源管理器入口" Width="810" Height="630" MinWidth="680" MinHeight="480"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" WindowStyle="None"
         Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="{DynamicResource AppFontFamily}" FontSize="13" UseLayoutRounding="True"
-        TextOptions.TextFormattingMode="Display" Loaded="OnLoaded">
+        TextOptions.TextFormattingMode="Display" Loaded="OnLoaded" PreviewKeyDown="OnKey">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="42" ResizeBorderThickness="6" GlassFrameThickness="0"
                             CornerRadius="0" UseAeroCaptionButtons="False" />
@@ -19,83 +19,166 @@
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Window.Resources>
-    <Border BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1">
+    <Border BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1"
+            Background="{DynamicResource WindowBackgroundBrush}">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="42" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
                 <RowDefinition />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <DockPanel>
                 <Button DockPanel.Dock="Right" Style="{StaticResource CloseButton}" Content="&#xE8BB;"
                         AutomationProperties.Name="关闭" Click="OnClose" />
                 <TextBlock Text="整理资源管理器入口" VerticalAlignment="Center" Margin="20,0" FontWeight="SemiBold" />
             </DockPanel>
-            <StackPanel Grid.Row="1" Margin="22,8,22,14">
-                <TextBlock Text="观察此电脑和桌面入口" Style="{StaticResource Heading}" />
-                <TextBlock Text="检查当前用户、所有用户及 32 位应用的 6 个常见注册位置，仅列出 GUID 入口。"
-                           Style="{StaticResource Hint}" Margin="0,5,0,0" />
-                <TextBlock Text="勾选后可监测入口是否仍存在。来源不明的项目也可能是系统组件，此处不执行隐藏或删除。"
-                           Style="{StaticResource Hint}" Margin="0,3,0,0" />
-            </StackPanel>
-            <DockPanel Grid.Row="2" Margin="22,0,22,12">
-                <Button DockPanel.Dock="Right" x:Name="RefreshButton" Margin="8,0,0,0" Content="重新扫描" Click="OnRefresh" />
-                <Button DockPanel.Dock="Right" x:Name="ExportButton" Margin="12,0,0,0" Content="导出全部清单"
-                        IsEnabled="False" Click="OnExport" ToolTip="将本次扫描的全部入口、名称、标识和注册位置保存为新的文本文件" />
-                <Border Style="{StaticResource CardPanel}" Padding="10,6" Background="{DynamicResource ControlBackgroundBrush}">
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE721;" FontSize="14"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                        <TextBlock Text="搜索名称、位置或 GUID" Margin="6,0,6,0" VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                        <TextBox x:Name="Search" BorderThickness="0" Background="Transparent"
-                                 Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource TextPrimaryBrush}"
-                                 AutomationProperties.Name="搜索名称、位置或 GUID" TextChanged="OnFilter" />
-                    </DockPanel>
-                </Border>
-            </DockPanel>
-            <Border Grid.Row="3" Margin="22,0" Style="{StaticResource CardPanel}" Padding="1">
-                <Grid>
-                    <ListBox x:Name="Rows" Background="Transparent" BorderThickness="0"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             VirtualizingPanel.VirtualizationMode="Recycling">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
-                                          Foreground="{DynamicResource TextPrimaryBrush}" AutomationProperties.Name="{Binding Description}">
-                                    <Grid Margin="10,0,0,0" ToolTip="{Binding Item.Root}">
+            <Grid x:Name="Workspace" Grid.Row="1" Margin="22,8,22,18">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" x:Name="RefreshButton" Margin="8,0,0,0" Content="重新扫描" Click="OnRefresh" />
+                    <Button DockPanel.Dock="Right" x:Name="ExportButton" Content="导出全部清单" IsEnabled="False"
+                            Click="OnExport" ToolTip="将本次扫描的全部入口、名称、标识和注册位置保存为新的文本文件" />
+                    <TextBlock Text="此电脑与桌面" Style="{StaticResource Heading}" VerticalAlignment="Center" />
+                </DockPanel>
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,10,0,6">
+                    <RadioButton x:Name="EntriesTab" GroupName="Area" Style="{StaticResource NavItem}"
+                                 Content="入口清单" Checked="OnTab" />
+                    <RadioButton x:Name="BackupsTab" GroupName="Area" Style="{StaticResource NavItem}"
+                                 Content="备份与恢复" Margin="8,2,0,2" Checked="OnTab" />
+                </StackPanel>
+                <StackPanel x:Name="EntryTools" Grid.Row="2" Margin="0,0,0,12">
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,0,0,10"
+                               Text="勾选只用于添加观察规则。仅可逐项移除当前用户的简单入口，移除前会先在本机备份。" />
+                    <Border Style="{StaticResource CardPanel}" Padding="10,7" Background="{DynamicResource ControlBackgroundBrush}">
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE721;" FontSize="14"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <Grid>
+                                <TextBlock x:Name="SearchHint" Text="搜索名称、位置或 GUID" IsHitTestVisible="False"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <TextBox x:Name="Search" BorderThickness="0" Background="Transparent"
+                                         Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource TextPrimaryBrush}"
+                                         AutomationProperties.Name="搜索名称、位置或 GUID" TextChanged="OnFilter" />
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
+                <TextBlock x:Name="BackupHint" Grid.Row="2" Margin="0,0,0,12" Style="{StaticResource Hint}" Visibility="Collapsed"
+                           Text="备份在移除之前创建，可能包含未完成的操作。恢复时不会覆盖已有入口。" />
+                <Border Grid.Row="3" Style="{StaticResource CardPanel}" Padding="1">
+                    <Grid>
+                        <ListBox x:Name="Rows" Background="Transparent" BorderThickness="0" AutomationProperties.Name="入口清单"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition />
-                                            <ColumnDefinition Width="180" />
+                                            <ColumnDefinition Width="185" />
+                                            <ColumnDefinition Width="90" />
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalContentAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                  ToolTip="{Binding PathLabel}" AutomationProperties.Name="{Binding Description}">
+                                            <StackPanel Margin="8,0,0,0">
+                                                <TextBlock FontWeight="SemiBold" Text="{Binding Item.Label}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Style="{StaticResource Hint}" Text="{Binding Item.Identifier}" Margin="0,4,0,0" />
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Item.Location}" TextAlignment="Right" />
+                                            <TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}" TextAlignment="Right"
+                                                       ToolTip="{Binding Explanation}" FontSize="12" Margin="0,4,0,0" />
+                                        </StackPanel>
+                                        <Button x:Name="RemoveEntry" Grid.Column="2" Content="移除…" Margin="12,0,0,0"
+                                                VerticalAlignment="Center" Click="OnRemove" IsEnabled="{Binding Eligible}"
+                                                ToolTipService.ShowOnDisabled="True" ToolTip="{Binding Explanation}"
+                                                AutomationProperties.Name="{Binding RemoveDescription}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <ListBox x:Name="BackupRows" Background="Transparent" BorderThickness="0" Visibility="Collapsed"
+                                 AutomationProperties.Name="入口备份" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 VirtualizingPanel.VirtualizationMode="Recycling">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ToolTip="{Binding PathLabel}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition />
+                                            <ColumnDefinition Width="170" />
+                                            <ColumnDefinition Width="90" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel>
                                             <TextBlock FontWeight="SemiBold" Text="{Binding Item.Label}" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Style="{StaticResource Hint}" Text="{Binding Item.Identifier}" Margin="0,3,0,0" />
+                                            <TextBlock Style="{StaticResource Hint}" Text="{Binding Item.Identifier}" Margin="0,4,0,0" />
                                         </StackPanel>
-                                        <StackPanel Grid.Column="1" HorizontalAlignment="Right">
+                                        <StackPanel Grid.Column="1">
                                             <TextBlock Text="{Binding Item.Location}" TextAlignment="Right" />
-                                            <TextBlock Style="{StaticResource Hint}" Text="{Binding Item.Risk}" TextAlignment="Right" Margin="0,3,0,0" />
+                                            <TextBlock Text="{Binding When}" Style="{StaticResource Hint}" TextAlignment="Right" Margin="0,4,0,0" />
                                         </StackPanel>
+                                        <Button x:Name="RestoreEntry" Grid.Column="2" Content="恢复…" Margin="12,0,0,0"
+                                                VerticalAlignment="Center" Click="OnRestore" IsEnabled="{Binding Eligible}"
+                                                AutomationProperties.Name="{Binding RestoreDescription}" />
                                     </Grid>
-                                </CheckBox>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                    <TextBlock x:Name="Empty" Visibility="Collapsed" HorizontalAlignment="Center"
-                               VerticalAlignment="Center" Style="{StaticResource Hint}" Margin="12" />
-                </Grid>
-            </Border>
-            <TextBlock x:Name="Status" Grid.Row="4" Margin="22,10,22,0" Style="{StaticResource Hint}" />
-            <DockPanel Grid.Row="5" Margin="22,12,22,20">
-                <Button DockPanel.Dock="Right" x:Name="Accept" Style="{StaticResource Primary}" Content="添加观察规则"
-                        Click="OnAccept" IsEnabled="False" />
-                <Button DockPanel.Dock="Right" Content="取消" IsCancel="True" Margin="8,0" />
-                <TextBlock x:Name="Summary" Style="{StaticResource Hint}" VerticalAlignment="Center" />
-            </DockPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="Empty" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Style="{StaticResource Hint}" Margin="12" IsHitTestVisible="False" />
+                    </Grid>
+                </Border>
+                <TextBlock x:Name="Status" Grid.Row="4" Margin="0,10,0,0" Style="{StaticResource Hint}"
+                           AutomationProperties.LiveSetting="Polite" />
+                <DockPanel Grid.Row="5" Margin="0,12,0,0">
+                    <Button DockPanel.Dock="Right" x:Name="Accept" Style="{StaticResource Primary}" Content="添加观察规则"
+                            Click="OnAccept" IsEnabled="False" />
+                    <Button DockPanel.Dock="Right" Content="关闭" Click="OnClose" Margin="8,0" />
+                    <TextBlock x:Name="Summary" Style="{StaticResource Hint}" VerticalAlignment="Center" />
+                </DockPanel>
+            </Grid>
+
+            <Grid x:Name="ReviewPanel" Grid.Row="1" Visibility="Collapsed" Margin="22,8,22,18"
+                  KeyboardNavigation.TabNavigation="Cycle">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="ReviewTitle" Style="{StaticResource Heading}" Margin="0,0,0,12" />
+                <Border Grid.Row="1" Style="{StaticResource CardPanel}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,0,12,0">
+                            <TextBlock x:Name="ReviewName" Style="{StaticResource SectionHeader}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="ReviewLocation" Style="{StaticResource Hint}" />
+                            <TextBlock Text="仅操作下列当前用户注册位置" Style="{StaticResource Caption}" />
+                            <TextBox x:Name="ReviewPath" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Padding="0,4"
+                                     Background="Transparent" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="Consolas"
+                                     AutomationProperties.Name="注册位置" />
+                            <TextBlock Text="默认字符串" Style="{StaticResource Caption}" />
+                            <TextBox x:Name="ReviewValue" IsReadOnly="True" TextWrapping="Wrap" Padding="9,7"
+                                     BorderBrush="{DynamicResource CardBorderBrush}" Background="{DynamicResource SurfaceAltBrush}"
+                                     Foreground="{DynamicResource TextPrimaryBrush}" MaxHeight="92"
+                                     VerticalScrollBarVisibility="Auto" AutomationProperties.Name="默认字符串" />
+                            <Border Background="{DynamicResource WarningSubtleBrush}" Padding="12,10" CornerRadius="6" Margin="0,18,0,0">
+                                <TextBlock x:Name="ReviewNotice" TextWrapping="Wrap" Foreground="{DynamicResource WarningBrush}" />
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+                <DockPanel Grid.Row="2" Margin="0,14,0,0">
+                    <Button DockPanel.Dock="Right" x:Name="ConfirmChange" IsEnabled="False" Click="OnConfirm" />
+                    <Button DockPanel.Dock="Right" x:Name="CancelChange" IsDefault="True" Content="取消" Click="OnCancel" Margin="8,0" />
+                    <TextBlock x:Name="ReviewStatus" Style="{StaticResource Hint}" VerticalAlignment="Center"
+                               AutomationProperties.LiveSetting="Polite" />
+                </DockPanel>
+            </Grid>
         </Grid>
     </Border>
 </Window>

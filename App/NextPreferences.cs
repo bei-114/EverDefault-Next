@@ -1,11 +1,20 @@
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace EverDefault.Next.Desktop;
 
 /// <summary>仅保存桌面偏好。规则库、后台状态与登录启动均独立管理。</summary>
 public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = false, bool Notifications = false)
 {
+    public bool HideOnLogin { get; init; }
+    public UpdateSchedule Updates { get; init; } = new();
+    [JsonInclude] public Guid Revision { get; private set; }
+
+    public static string CurrentVersion { get; } = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+        ?.InformationalVersion.Split('+')[0] ?? "未知版本";
+
     private static string Location(string? directory)
     {
         directory ??= Path.GetDirectoryName(WindowsEnvironment.Root);
@@ -18,9 +27,10 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
     {
         try
         {
-            using var file = File.OpenRead(Location(directory));
+            using var file = new FileStream(Location(directory), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (file.Length > 65536) return new();
-            return JsonSerializer.Deserialize<NextPreferences>(file) ?? new();
+            var saved = JsonSerializer.Deserialize<NextPreferences>(file) ?? new();
+            return saved.Updates is { IsValid: true } ? saved : saved with { Updates = new() };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
                                        or System.Security.SecurityException)
@@ -33,12 +43,63 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
     {
         var path = Location(directory);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var lease = Acquire(path) ?? throw new IOException("其他窗口正在保存设置，请稍后重试。");
+        if (Load(directory).Revision != Revision)
+            throw new IOException("偏好已更改，请重新打开设置。");
+        Write(path);
+    }
+
+    // 定时器与登录会话可能重叠。只在认领或完成请求时短暂持锁，不持锁联网。
+    public static NextPreferences? TryBeginUpdate(DateTime utc, string? directory = null)
+    {
+        var path = Location(directory);
+        if (!File.Exists(path)) return null;
+        using var lease = Acquire(path);
+        if (lease == null) return null;
+        var saved = Load(directory);
+        if (!saved.Updates.IsDue(utc)) return null;
+        var next = saved with { Updates = saved.Updates.Begin(utc) };
+        next.Write(path);
+        return next;
+    }
+
+    public static NextPreferences? FinishUpdate(DateTime startUtc, DateTime utc, ReleaseResult? result,
+        out bool notify, string? directory = null)
+    {
+        notify = false;
+        var path = Location(directory);
+        if (!File.Exists(path) || startUtc.Kind != DateTimeKind.Utc || utc.Kind != DateTimeKind.Utc) return null;
+        using var lease = Acquire(path);
+        if (lease == null) return null;
+        var saved = Load(directory);
+        if (!saved.Updates.Pending || saved.Updates.LastAttemptUtc != startUtc) return null;
+        var next = saved with { Updates = saved.Updates.Complete(utc, result, out bool announce) };
+        next.Write(path);
+        notify = announce;
+        return next;
+    }
+
+    private static FileStream? Acquire(string path)
+    {
+        try
+        {
+            return new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+                1, FileOptions.DeleteOnClose);
+        }
+        catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33) { return null; }
+    }
+
+    private void Write(string path)
+    {
+        if (Updates is not { IsValid: true }) throw new InvalidDataException("更新计划无效。");
+        var copy = this with { Revision = Guid.NewGuid() };
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                JsonSerializer.Serialize(file, this);
+                JsonSerializer.Serialize(file, copy);
             File.Move(temp, path, overwrite: true);
+            Revision = copy.Revision;
         }
         finally
         {

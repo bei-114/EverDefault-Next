@@ -68,16 +68,34 @@ internal static class Program
             Check(NextPreferences.Load(temporary.FullName) == expected, "settings round trip");
             File.WriteAllText(Path.Combine(temporary.FullName, "preferences.json"), "{");
             Check(NextPreferences.Load(temporary.FullName) == new NextPreferences(), "corrupt preferences");
-            Render("settings", 640, 640, new SettingsWindow(expected, allowStartup: false));
+            var fixture = expected with { HideOnLogin = true, Updates = new(UpdateCadence.Weekly) };
+            Render("settings", 665, 790, new SettingsWindow(fixture, allowStartup: false));
+            DesktopProbe.Verify(temporary.FullName);
         }
         finally { temporary.Delete(true); }
         var editor = new RuleEditorWindow(protectedReport.Data.Rules[0]);
         Check(((RadioButton)editor.FindName("ValueTab")).IsChecked == true, "preference editor");
         Render("editor", 760, 760, editor);
         var adopt = new AdoptDefaultsWindow();
-        var explorer = new ExplorerWindow();
+        var entry = new ExplorerEntry("此电脑 · 当前用户", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace",
+            new Guid("76a92109-a444-48b4-970d-962207526883"), "示例云盘", "来源待核对");
+        var snapshot = new ExplorerSnapshot(entry, entry.Label);
+        var entryBackup = new ExplorerBackup(Guid.NewGuid(), DateTime.UtcNow, snapshot);
+        var explorer = new ExplorerWindow(new ExplorerScan([entry], 0, 0, 0), [snapshot], [entryBackup]);
         Render("adopt", 780, 610, adopt);
         Render("explorer", 780, 610, explorer);
+        ((TextBox)explorer.FindName("Search")).Text = "another";
+        Check(!explorer.PreviewRemoval(entry), "hidden entry");
+        ((TextBox)explorer.FindName("Search")).Clear();
+        Check(explorer.PreviewRemoval(entry) && !((Button)explorer.FindName("ConfirmChange")).IsEnabled, "single deletion preview");
+        Render("removal", 830, 675, explorer);
+        ((Button)explorer.FindName("CancelChange")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var recovery = new ExplorerWindow(new ExplorerScan([], 6, 0, 0), [], [entryBackup]);
+        ((RadioButton)recovery.FindName("BackupsTab")).IsChecked = true;
+        Check(recovery.PreviewRestore(entryBackup) && !((Button)recovery.FindName("ConfirmChange")).IsEnabled, "recovery with empty catalog");
+        Render("recovery", 830, 675, recovery);
+        Render("service", 620, 540, new ServiceWindow());
+        Check(new WindowsEnvironment(service: true).Values == null, "service never gets a writer");
         Check(adopt.SelectedRules.Count + explorer.SelectedRules.Count == 0, "nothing preselected");
         Render("activity", 780, 560, new ActivityWindow());
         var commands = new CommandWindow([new("立即检查", () => { }), new("新建规则", () => { })]);

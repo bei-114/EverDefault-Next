@@ -22,14 +22,14 @@ public interface IRuntimeEnvironment
 }
 
 [SupportedOSPlatform("windows")]
-public sealed class WindowsEnvironment : IRuntimeEnvironment
+public sealed class WindowsEnvironment(bool service = false) : IRuntimeEnvironment
 {
     // An SCM service or an elevated desktop process never gets the writer.
     public IValueStore? Values
     {
         get
         {
-            if (!Environment.UserInteractive) return null;
+            if (service || !Environment.UserInteractive) return null;
             using var identity = WindowsIdentity.GetCurrent();
             return identity.IsAuthenticated && !identity.IsSystem &&
                 !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)

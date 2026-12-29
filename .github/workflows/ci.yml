@@ -33,7 +33,7 @@ jobs:
           dotnet test Tests/Next.Tests.csproj -c Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFileName=results.trx" --results-directory artifacts/tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$report = Get-Content -Raw artifacts/tests/results.trx
-          foreach ($name in 'NativeSignalIsSharedRearmedAndReconfigured','HostedRoundTripChecksNamedValuesAndRejectsConcurrentChanges','NativeChangeRequiresConsentAndUndoRestoresThePreGrantValue','HostedCatalogDiscoveryUsesOnlyReadOnlyWindowsApis') {
+          foreach ($name in 'NativeSignalIsSharedRearmedAndReconfigured','HostedRoundTripChecksNamedValuesAndRejectsConcurrentChanges','NativeChangeRequiresConsentAndUndoRestoresThePreGrantValue','HostedCatalogDiscoveryUsesOnlyReadOnlyWindowsApis','HostedExplorerLeafRoundTripNeverReplacesExistingKey') {
             $passed = $report.TestRun.Results.UnitTestResult | Where-Object { $_.testName.EndsWith(".$name") -and $_.outcome -eq 'Passed' }
             if (-not $passed) { throw "Required isolated Windows test did not pass: $name" }
           }
@@ -54,6 +54,17 @@ jobs:
         env:
           EVERDEFAULT_RUNNER: ${{ runner.environment }}
         run: ./packaging/test-installer.ps1
+      - name: Verify optional service installation, SCM start, stop, restart and uninstall
+        shell: pwsh
+        env:
+          EVERDEFAULT_RUNNER: ${{ runner.environment }}
+        run: ./packaging/test-service-installer.ps1
+      - uses: actions/upload-artifact@v5
+        with:
+          name: EverDefault-Next-ServiceSetup
+          path: artifacts/setup/EverDefault-Next-ServiceSetup.exe
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v5
         with:
           name: EverDefault-Next-Setup

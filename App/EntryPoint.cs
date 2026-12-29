@@ -8,10 +8,20 @@ internal static class EntryPoint
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Length == 0)
+        if (args.Length == 0 || args is ["--login"])
         {
+            bool login = args.Length != 0;
+            using var session = new DesktopSession("EverDefault.Next.Desktop", login);
+            if (!session.IsFirst) return 0;
             var application = new App();
             application.InitializeComponent();
+            application.Startup += (_, _) =>
+            {
+                var window = new MainWindow();
+                application.MainWindow = window;
+                session.Listen(() => application.Dispatcher.InvokeAsync(window.Reopen));
+                window.StartDesktop(login);
+            };
             return application.Run();
         }
 
@@ -36,8 +46,8 @@ internal static class EntryPoint
     internal static Task RunWorker(string mode, CancellationToken token) =>
         WorkerHost.RunAsync(WindowsEnvironment.Root, WindowsEnvironment.PipeName, mode, new WindowsEnvironment(), token);
 
-    // Optional SCM entry point. A service must use the same standard account and
-    // profile as the desktop. Never let a system identity load user-controlled data.
+    // The optional service uses only its own account's profile and pipe.
+    // LocalService is an isolated provisioning identity, not a desktop user.
     private sealed class NextService : ServiceBase
     {
         private readonly CancellationTokenSource _shutdown = new();
@@ -54,11 +64,13 @@ internal static class EntryPoint
         {
             using var user = WindowsIdentity.GetCurrent();
             var principal = new WindowsPrincipal(user);
-            if (user.IsSystem || !user.IsAuthenticated || user.User?.IsAccountSid() != true ||
+            bool localService = user.User?.IsWellKnown(WellKnownSidType.LocalServiceSid) == true;
+            if (user.IsSystem || (!localService && (!user.IsAuthenticated || user.User?.IsAccountSid() != true)) ||
                 principal.IsInRole(WindowsBuiltInRole.Administrator) ||
-                string.IsNullOrEmpty(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)))
+                !System.IO.Path.IsPathFullyQualified(WindowsEnvironment.Root))
                 throw new InvalidOperationException("请使用具有本地配置目录的普通 Windows 用户账号。");
-            _worker = RunWorker("Windows 服务", _shutdown.Token);
+            _worker = WorkerHost.RunAsync(WindowsEnvironment.Root, WindowsEnvironment.PipeName,
+                "Windows 服务", new WindowsEnvironment(service: true), _shutdown.Token);
             if (_worker.IsCompleted) _worker.GetAwaiter().GetResult();
             _ = _worker.ContinueWith(t =>
             {

@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+    <InternalsVisibleTo Include="Next.Smoke" />
     <ProjectReference Include="../Core/Next.Core.csproj" />
     <ProjectReference Include="../Storage/Next.Storage.csproj" />
     <ProjectReference Include="../Runtime/Next.Runtime.csproj" />

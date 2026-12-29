@@ -16,7 +16,7 @@ public partial class MainWindow
     {
         _preferences = preferences;
         if (_dark != preferences.DarkMode) SetTheme(preferences.DarkMode);
-        if (!preferences.Notifications && !preferences.CloseToTray)
+        if (!preferences.Notifications && !preferences.CloseToTray && !preferences.HideOnLogin)
         {
             _tray?.Dispose();
             _tray = null;
@@ -36,12 +36,18 @@ public partial class MainWindow
         catch (Exception ex) { Status.Text = "托盘不可用   ·   " + ex.Message; }
     }
 
-    private void ShowFromTray()
+    internal void Reopen()
     {
         if (_closed) return;
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
+    }
+
+    private void ShowFromTray()
+    {
+        if (_closed) return;
+        Reopen();
         if (_notificationTarget is not Guid target || _busy) return;
         _notificationTarget = null;
         if (Live && SourceRule(target) != null) SelectRule(target);
@@ -50,12 +56,22 @@ public partial class MainWindow
 
     private void OnPreferences(object sender, RoutedEventArgs args)
     {
-        var dialog = new SettingsWindow(_preferences) { Owner = this };
-        if (dialog.ShowDialog() == true && dialog.Result is { } preferences)
+        if (_settingsOpen) return;
+        _settingsOpen = true;
+        _updateRequest?.Cancel();
+        try
         {
-            Status.Text = "已保存桌面设置。";
-            ApplyPreferences(preferences);
+            var dialog = new SettingsWindow(NextPreferences.Load()) { Owner = this };
+            if (dialog.ShowDialog() == true && dialog.Result is { } preferences)
+            {
+                Status.Text = "已保存桌面设置。";
+                ApplyPreferences(preferences);
+                if (preferences.Updates.Cadence == UpdateCadence.Off)
+                    UpdateAvailable.Visibility = Visibility.Collapsed;
+            }
         }
+        finally { _settingsOpen = false; }
+        _ = CheckUpdatesAsync();
     }
 
     private void OnActivity(object sender, RoutedEventArgs args) =>
@@ -129,6 +145,7 @@ public partial class MainWindow
         {
             new("主页", () => HomeTab.IsChecked = true),
             new("后台与保护", () => RuntimeTab.IsChecked = true),
+            new("Windows 服务部署", () => OnServices(this, args)),
             new("本机副本", () => StorageTab.IsChecked = true),
             new("设置", () => OnPreferences(this, args)),
             new("活动记录", () => OnActivity(this, args)),
@@ -136,7 +153,7 @@ public partial class MainWindow
             new("打开 JSON 备份", () => OnOpenFile(this, args)),
             new("添加规则", () => OnAdd(this, args)),
             new("选择当前默认应用", () => OnAdopt(this, args)),
-            new("扫描资源管理器", () => OnExplorer(this, args)),
+            new("资源管理器入口 · 扫描、移除和恢复", () => OnExplorer(this, args)),
             new("Windows 默认应用设置", () => OpenDefaults(this, args))
         };
         if (_worker?.Version != null)

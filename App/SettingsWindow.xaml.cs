@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Windows;
@@ -12,19 +11,33 @@ namespace EverDefault.Next.Desktop;
 public partial class SettingsWindow : Window
 {
     private LoginShortcut? _shortcut;
-    private bool _wasEnabled;
-    private readonly string _version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-        ?.InformationalVersion.Split('+')[0] ?? "未知版本";
+    private LoginKind _login;
+    private readonly NextPreferences _current;
+    private ReleaseResult? _seen;
+    private DateTime _seenUtc;
     private CancellationTokenSource? _check;
     public NextPreferences? Result { get; private set; }
 
     public SettingsWindow(NextPreferences current, bool allowStartup = true)
     {
         InitializeComponent();
+        _current = current;
         Dark.IsChecked = current.DarkMode;
         MinimizeToTray.IsChecked = current.CloseToTray;
         Notifications.IsChecked = current.Notifications;
-        VersionLabel.Text += "  " + _version;
+        VersionLabel.Text += "  " + NextPreferences.CurrentVersion;
+        (current.Updates.Cadence switch
+        {
+            UpdateCadence.Daily => Daily,
+            UpdateCadence.Weekly => Weekly,
+            UpdateCadence.Monthly => Monthly,
+            _ => Off
+        }).IsChecked = true;
+        var state = current.Updates;
+        static string When(DateTime? value) => value?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "暂无";
+        History.Text = state.FirstAttemptUtc == null ? "暂无定期检查记录。"
+            : $"首次检查 {When(state.FirstAttemptUtc)}    ·    上次检查 {When(state.LastAttemptUtc)}\n上次成功 {When(state.LastSuccessUtc)}";
+        if (state.Failures > 0) History.Text += $"    ·    连续失败 {state.Failures} 次";
         if (current.DarkMode)
             Resources.MergedDictionaries[0] = new ResourceDictionary
             {
@@ -38,18 +51,28 @@ public partial class SettingsWindow : Window
         };
     }
 
+    public static bool CanHideOnLogin()
+    {
+        try { return LoginShortcut.ForCurrentUser().Read() == LoginKind.Current; }
+        catch (Exception) { return false; }
+    }
+
     private void ReadLoginStatus()
     {
         try
         {
             var shortcut = LoginShortcut.ForCurrentUser();
-            _wasEnabled = shortcut.IsEnabled();
+            _login = shortcut.Read();
             _shortcut = shortcut;
-            Login.IsChecked = _wasEnabled;
+            Login.IsChecked = _login != LoginKind.None;
             Login.IsEnabled = true;
-            LoginStatus.Text = _wasEnabled
-                ? "已添加快捷方式。Windows 仍可单独禁用启动项。"
-                : "未添加快捷方式。变更前会再次请求确认。";
+            HideLogin.IsChecked = _login == LoginKind.Current && _current.HideOnLogin;
+            LoginStatus.Text = _login switch
+            {
+                LoginKind.Legacy => "检测到旧版快捷方式。选择仅显示托盘时，将请求升级该快捷方式。",
+                LoginKind.Current => "已添加快捷方式。Windows 仍可单独禁用启动项。",
+                _ => "未添加快捷方式。变更前会再次请求确认。"
+            };
         }
         catch (Exception)
         {
@@ -62,30 +85,54 @@ public partial class SettingsWindow : Window
     private void OnSave(object sender, RoutedEventArgs e)
     {
         bool enable = Login.IsChecked == true;
-        var change = _shortcut != null && enable != _wasEnabled;
+        bool hide = _shortcut == null ? _current.HideOnLogin : enable && HideLogin.IsChecked == true;
+        bool change = _shortcut != null && (enable != (_login != LoginKind.None) ||
+            enable && (hide != _current.HideOnLogin || hide && _login == LoginKind.Legacy));
         if (change)
         {
-            var message = enable
-                ? "在当前用户的启动文件夹创建 EverDefault Next 快捷方式？下次登录将显示主窗口。"
-                : "从当前用户的启动文件夹移除 EverDefault Next 快捷方式？";
+            var message = !enable ? "从当前用户的启动文件夹移除 EverDefault Next 快捷方式？"
+                : (_login switch
+                {
+                    LoginKind.None => "在当前用户的启动文件夹创建 EverDefault Next 快捷方式？",
+                    LoginKind.Legacy => "将当前用户的旧版快捷方式升级为可识别登录启动的快捷方式？",
+                    _ => "更改登录时的窗口显示方式？"
+                }) + (hide ? "\n下次登录将仅显示托盘图标，可点击图标打开主窗口。" : "\n下次登录将显示主窗口。");
             if (MessageBox.Show(this, message + "\n\n" + _shortcut!.Executable, "确认更改登录启动",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
         }
 
-        var next = new NextPreferences(Dark.IsChecked == true, MinimizeToTray.IsChecked == true, Notifications.IsChecked == true);
+        var cadence = Daily.IsChecked == true ? UpdateCadence.Daily :
+            Weekly.IsChecked == true ? UpdateCadence.Weekly :
+            Monthly.IsChecked == true ? UpdateCadence.Monthly : UpdateCadence.Off;
+        var updates = _current.Updates.Configure(cadence, DateTime.UtcNow);
+        if (_seen != null) updates = updates.Seen(_seenUtc, _seen);
+        var next = _current with
+        {
+            DarkMode = Dark.IsChecked == true,
+            CloseToTray = MinimizeToTray.IsChecked == true,
+            Notifications = Notifications.IsChecked == true,
+            HideOnLogin = hide,
+            Updates = updates
+        };
         try { next.Save(); }
         catch (Exception)
         {
-            Feedback.Text = "保存失败，请检查本机用户配置目录是否可写。";
+            Feedback.Text = "保存失败。请重新打开设置并检查用户目录是否可写。";
             return;
         }
 
         if (change)
         {
-            try { _shortcut!.SetEnabled(enable); }
+            try { _shortcut!.Apply(_login, enable); }
             catch (Exception)
             {
+                if (next.HideOnLogin && !CanHideOnLogin())
+                {
+                    next = next with { HideOnLogin = false };
+                    try { next.Save(); }
+                    catch (Exception) { next = NextPreferences.Load(); }
+                }
                 MessageBox.Show(this, "其他设置已保存。未能更改登录启动，请检查当前用户的启动文件夹。",
                     "登录启动设置失败", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
@@ -105,8 +152,11 @@ public partial class SettingsWindow : Window
         ReleaseStatus.BringIntoView();
         try
         {
-            var result = await ReleaseCheck.CheckAsync(_version, request.Token);
-            if (!request.IsCancellationRequested) ReleaseStatus.Text = result.Message;
+            var result = await ReleaseCheck.CheckAsync(NextPreferences.CurrentVersion, request.Token);
+            if (request.IsCancellationRequested) return;
+            _seen = result;
+            _seenUtc = DateTime.UtcNow;
+            ReleaseStatus.Text = result.Message;
         }
         catch (OperationCanceledException)
         {
@@ -132,10 +182,14 @@ public partial class SettingsWindow : Window
         catch (Exception) { Feedback.Text = "无法打开浏览器，请访问 GitHub 上的 EverDefault-Next 发布页。"; }
     }
 
-    // 只管理当前便携版自己创建的普通桌面快捷方式。没有后台参数，不覆盖其他安装。
-    private sealed record LoginShortcut(string Executable, string PathName)
+    internal enum LoginKind { None, Legacy, Current }
+
+    // 只管理当前安装自己创建的普通可见快捷方式。不接受启动命令或附加参数。
+    internal sealed record LoginShortcut(string Executable, string PathName)
     {
-        private const string Description = "EverDefault Next · 打开主窗口";
+        private const string LegacyDescription = "EverDefault Next · 打开主窗口";
+        private const string Description = "EverDefault Next · 登录后打开桌面端";
+        private const string LoginFlag = "--login";
         public static LoginShortcut ForCurrentUser()
         {
             var executable = Environment.ProcessPath;
@@ -151,41 +205,54 @@ public partial class SettingsWindow : Window
             return new(executable, Path.Combine(startup, "EverDefault Next.lnk"));
         }
 
-        public bool IsEnabled()
+        public LoginKind Read() => Read(PathName);
+
+        private LoginKind Read(string path)
         {
-            if (!File.Exists(PathName)) return false;
-            if ((File.GetAttributes(PathName) & FileAttributes.ReparsePoint) != 0)
+            if (!File.Exists(path)) return LoginKind.None;
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                 throw new IOException();
-            InspectOrCreate(PathName, create: false);
-            return true;
+            return InspectOrCreate(path);
         }
 
-        public void SetEnabled(bool enable)
+        public void Apply(LoginKind expected, bool enable)
         {
-            if (IsEnabled() == enable) return;
-            if (!enable)
-            {
-                File.Delete(PathName);
-                return;
-            }
+            if (Read() != expected) throw new IOException("快捷方式已更改。");
+            if (enable && expected == LoginKind.Current || !enable && expected == LoginKind.None) return;
 
-            // 在启动目录外准备完整的快捷方式，移动时禁止替换已有文件。
+            // 先在启动目录外准备新链接。旧链接移动后再次核对，绝不覆盖目标位置的新文件。
             var temp = Directory.CreateTempSubdirectory("EverDefault.Next-");
             var link = Path.Combine(temp.FullName, "EverDefault Next.lnk");
+            var previous = Path.Combine(temp.FullName, "previous.lnk");
             try
             {
-                InspectOrCreate(link, create: true);
-                InspectOrCreate(link, create: false);
-                File.Move(link, PathName, overwrite: false);
+                if (enable)
+                {
+                    InspectOrCreate(link, LoginKind.Current);
+                    if (Read(link) != LoginKind.Current) throw new InvalidDataException();
+                }
+                if (expected != LoginKind.None)
+                {
+                    File.Move(PathName, previous, overwrite: false);
+                    if (Read(previous) != expected) throw new InvalidDataException();
+                }
+                if (enable) File.Move(link, PathName, overwrite: false);
+                if (expected != LoginKind.None) File.Delete(previous);
+            }
+            catch
+            {
+                if (File.Exists(previous) && !File.Exists(PathName))
+                    File.Move(previous, PathName, overwrite: false);
+                throw;
             }
             finally
             {
                 if (File.Exists(link)) File.Delete(link);
-                temp.Delete();
+                if (!File.Exists(previous)) temp.Delete();
             }
         }
 
-        private void InspectOrCreate(string file, bool create)
+        internal LoginKind InspectOrCreate(string file, LoginKind create = LoginKind.None)
         {
             var type = Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!;
             var shell = Activator.CreateInstance(type)!;
@@ -194,19 +261,26 @@ public partial class SettingsWindow : Window
             {
                 handle = ((dynamic)shell).CreateShortcut(file);
                 dynamic link = handle;
-                if (create)
+                if (create != LoginKind.None)
                 {
                     link.TargetPath = Executable;
-                    link.Arguments = "";
+                    link.Arguments = create == LoginKind.Legacy ? "" : LoginFlag;
                     link.WorkingDirectory = Path.GetDirectoryName(Executable)!;
                     link.WindowStyle = 1;
-                    link.Description = Description;
+                    link.Description = create == LoginKind.Legacy ? LegacyDescription : Description;
                     link.Save();
+                    return create;
                 }
-                else if (!string.Equals((string)link.TargetPath, Executable, StringComparison.OrdinalIgnoreCase) ||
-                         !string.IsNullOrEmpty((string)link.Arguments) || (int)link.WindowStyle != 1 ||
-                         (string)link.Description != Description)
+                if (!string.Equals((string)link.TargetPath, Executable, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals((string)link.WorkingDirectory, Path.GetDirectoryName(Executable), StringComparison.OrdinalIgnoreCase) ||
+                    (int)link.WindowStyle != 1)
                     throw new InvalidDataException();
+                return ((string)link.Description, (string)link.Arguments) switch
+                {
+                    (LegacyDescription, "") => LoginKind.Legacy,
+                    (Description, LoginFlag) => LoginKind.Current,
+                    _ => throw new InvalidDataException()
+                };
             }
             finally
             {

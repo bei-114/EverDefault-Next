@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows;
 using Forms = System.Windows.Forms;
 
@@ -11,6 +12,12 @@ public sealed class TrayController : IDisposable
     private readonly Forms.ContextMenuStrip _menu = new();
     private readonly Icon _icon;
     private bool _disposed;
+
+    // 登录早期 Explorer 可能尚未创建任务栏。此时必须保留可见窗口。
+    [DllImport("user32.dll", EntryPoint = "FindWindowW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern nint FindWindow(string className, string? title);
+
+    public bool IsAvailable => !_disposed && _tray.Visible && FindWindow("Shell_TrayWnd", null) != 0;
 
     public TrayController(Action show, Action exit)
     {

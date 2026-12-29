@@ -48,7 +48,7 @@
                                    VerticalAlignment="Center" Margin="9,0,14,0" />
                         <Border Width="1" Height="18" Background="{DynamicResource CardBorderBrush}" />
                         <Border Background="{DynamicResource AccentSubtleBrush}" CornerRadius="4" Padding="8,3" Margin="14,0">
-                            <TextBlock Text="Preview 4" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
+                            <TextBlock Text="Preview 5" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
                         </Border>
                     </StackPanel>
                 </DockPanel>
@@ -117,6 +117,9 @@
                 </Border>
 
                 <DockPanel Grid.Column="1" Margin="24,20">
+                    <Button x:Name="UpdateAvailable" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,8"
+                            Click="OnPreferences" Style="{StaticResource Quiet}" HorizontalContentAlignment="Left"
+                            Foreground="{DynamicResource AccentTextBrush}" Background="{DynamicResource AccentSubtleBrush}" />
                     <Border x:Name="PauseBanner" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,10"
                             Padding="12,6" CornerRadius="6" Background="{DynamicResource WarningSubtleBrush}">
                         <DockPanel>
@@ -139,7 +142,7 @@
                                     <TextBlock Text="选择当前默认应用、关注资源管理器入口，或从一条自定义规则开始。" Style="{StaticResource Hint}" Margin="0,5,0,13" />
                                     <WrapPanel>
                                         <Button Content="选择默认应用" Click="OnAdopt" Style="{StaticResource Primary}" />
-                                        <Button Content="扫描资源管理器" Click="OnExplorer" Margin="8,0,0,0" />
+                                        <Button Content="管理资源管理器入口" Click="OnExplorer" Margin="8,0,0,0" />
                                         <Button Content="新建规则" Click="OnAdd" Margin="8,0,0,0" />
                                     </WrapPanel>
                                 </StackPanel>
@@ -363,6 +366,7 @@
                         <StackPanel>
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="刷新" Click="RefreshWorker" />
+                                <Button DockPanel.Dock="Right" Content="Windows 服务" Click="OnServices" Margin="0,0,6,0" />
                                 <TextBlock Text="后台与保护" Style="{StaticResource Heading}" />
                             </DockPanel>
                             <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,14"

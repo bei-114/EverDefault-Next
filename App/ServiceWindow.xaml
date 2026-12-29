@@ -1,0 +1,49 @@
+<Window x:Class="EverDefault.Next.Desktop.ServiceWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Windows 服务" Width="650" Height="565" MinWidth="500" MinHeight="390"
+        MaxHeight="{Binding Height, Source={x:Static SystemParameters.WorkArea}}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" UseLayoutRounding="True"
+        Icon="/EverDefault.Next;component/Assets/logo.ico" FontFamily="{DynamicResource AppFontFamily}"
+        FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" Background="{DynamicResource WindowBackgroundBrush}">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/EverDefault.Next;component/Themes/Light.xaml" />
+                <ResourceDictionary Source="/EverDefault.Next;component/PreviewStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+    <DockPanel Margin="22">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,15">
+            <Button DockPanel.Dock="Right" x:Name="Refresh" Click="OnRefresh" Content="刷新" />
+            <TextBlock Style="{StaticResource Heading}" Text="Windows 服务" />
+        </DockPanel>
+        <WrapPanel DockPanel.Dock="Bottom" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="获取安装包 ↗" Click="OpenBuilds" />
+            <Button Content="打开服务管理器" Margin="8,0" Style="{StaticResource Primary}" Click="OpenServices" />
+            <Button Content="关闭" IsCancel="True" />
+        </WrapPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <Border Style="{StaticResource CardPanel}">
+                    <StackPanel>
+                        <TextBlock x:Name="ServiceState" Style="{StaticResource SectionHeader}" Text="正在检查 EverDefaultNext…" />
+                        <TextBlock x:Name="Guidance" Style="{StaticResource Hint}" Margin="0,7,0,0" />
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="需要持续观察时" Margin="0,18,0,8" Style="{StaticResource SectionHeader}" />
+                <Border Style="{StaticResource CardPanel}">
+                    <StackPanel>
+                        <TextBlock TextWrapping="Wrap" Text="1. 停止 2.x 和 Next 用户后台。使用独立的 ServiceSetup 安装包，以管理员身份部署服务。普通安装包不含此步骤。" />
+                        <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Text="2. 在服务管理器中打开 EverDefault Next 的属性。登录选项卡中选择与桌面相同的标准用户，在 Windows 中完成身份验证。初始 LocalService 账户无法访问你的个人规则。" />
+                        <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Text="3. 按需选择手动或自动启动。启动服务后，回到后台页刷新，选择要观察的版本。服务仅观察，主动修复需使用普通用户进程。" />
+                        <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Text="4. 升级或卸载前先停止服务，再从 Windows 已安装的应用中卸载 EverDefault Next Service。个人规则和旧版会保留。" />
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="Notice" Style="{StaticResource Hint}" Margin="0,12,0,0"
+                           Text="使用管理员账户登录桌面时，建议使用用户后台。服务不接受管理员或 LocalSystem 账户。" />
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

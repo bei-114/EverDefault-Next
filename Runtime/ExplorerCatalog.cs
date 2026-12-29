@@ -49,6 +49,9 @@ public sealed record ExplorerScan(IReadOnlyList<ExplorerEntry> Items, int Missin
 /// <summary>只读 2.x 的六个 NameSpace 目录及其 GUID 子项的默认名称。不会查询打开命令或加载图标。</summary>
 public static class ExplorerCatalog
 {
+    internal const string UserComputer = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace";
+    internal const string UserDesktop = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace";
+
     private static readonly Dictionary<Guid, string> BuiltInNames = new()
     {
         [new("20D04FE0-3AEA-1069-A2D8-08002B30309D")] = "此电脑",
@@ -64,8 +67,27 @@ public static class ExplorerCatalog
         [new("3DFDF296-DBEC-4FB4-81D1-6A3438BCF4DE")] = "音乐",
         [new("24AD3AD4-A569-4530-98E1-AB02F9417AA8")] = "图片",
         [new("F86FA3AB-70D2-4FC7-9C99-FCBF05467F3A")] = "视频",
-        [new("0DB7E03F-FC29-4DC6-9020-FF41B59E513A")] = "3D 对象"
+        [new("0DB7E03F-FC29-4DC6-9020-FF41B59E513A")] = "3D 对象",
+        [new("A8CDFF1C-4878-43BE-B5FD-F8091C1C60D0")] = "文档",
+        [new("374DE290-123F-4565-9164-39C4925E467B")] = "下载",
+        [new("1CF1260C-4DD0-4EBB-811F-33C572699FDE")] = "音乐",
+        [new("3ADD1653-EB32-4CB0-BBD7-DFA0ABB5ACCA")] = "图片",
+        [new("A0953C92-50DC-43BF-BE83-3742FED03C9C")] = "视频",
+        [new("018D5C66-4533-4307-9B53-224DE2ED1FE6")] = "OneDrive",
+        [new("F874310E-B6B7-47DC-BC84-B9E6B38F5903")] = "主页",
+        [new("E88865EA-0E1C-4E20-9AA6-EDCD0212C87C")] = "图库",
+        [new("9E395ED8-B512-429A-9C98-67B500A6BDB1")] = "常用项目",
+        [new("21EC2020-3AEA-1069-A2DD-08002B30309D")] = "控制面板",
+        [new("ED7BA470-8E54-465E-825C-99712043E01C")] = "所有任务",
+        [new("2227A280-3AEA-1069-A2DE-08002B30309D")] = "打印机",
+        [new("B2C5E279-7ADD-439F-B28C-C41FE1BBF672")] = "Linux"
     };
+
+    internal static bool BuiltIn(Guid id) => BuiltInNames.ContainsKey(id);
+
+    internal static ExplorerEntry UserEntry(bool desktop, Guid id, string? label) =>
+        new(desktop ? "桌面 · 当前用户" : "此电脑 · 当前用户", desktop ? UserDesktop : UserComputer,
+            id, DisplayName(label) ?? $"未命名入口 {id.ToString("N")[..8]}", "来源待核对");
 
     private static readonly (string Scope, string Prefix)[] Prefixes =
     [

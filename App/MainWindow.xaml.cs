@@ -20,8 +20,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         SetupRuntime();
         _preferences = preferences;
-        Loaded += (_, _) => ApplyPreferences(_preferences);
-        Closed += (_, _) => _tray?.Dispose();
+        Closed += (_, _) =>
+        {
+            _updateTimer.Stop();
+            _updateRequest?.Cancel();
+            _tray?.Dispose();
+        };
         DatabaseLocation.Text = _store.DatabasePath;
         HomeTab.IsChecked = true;
     }
@@ -300,7 +304,7 @@ public partial class MainWindow : Window
             e.Cancel = true;
             Status.Text = "请等待当前操作完成后再关闭窗口。";
         }
-        else if (!_exit && _preferences.CloseToTray && _tray != null)
+        else if (!_exit && _preferences.CloseToTray && _tray?.IsAvailable == true)
         {
             e.Cancel = true;
             Hide();

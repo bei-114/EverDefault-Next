@@ -39,7 +39,6 @@ public partial class MainWindow
             if (!_busy && (RuntimeTab.IsChecked == true || _protectionVersion != null ||
                 _worker != null || _preferences.Notifications)) await PollAsync();
         };
-        Loaded += (_, _) => { _refresh.Start(); RefreshWorker(this, new RoutedEventArgs()); };
         Closed += (_, _) =>
         {
             _closed = true;
@@ -68,6 +67,7 @@ public partial class MainWindow
     {
         var active = _worker?.Version != null;
         StartWorker.IsEnabled = _worker == null;
+        StopWorker.Content = _worker?.Mode == "Windows 服务" ? "停止服务" : "停止后台";
         StopWorker.IsEnabled = _worker != null;
         PauseWorker.IsEnabled = BackToLegacy.IsEnabled = active;
         PauseWorker.Content = _worker?.Paused == true ? "继续" : "暂停";
@@ -186,6 +186,8 @@ public partial class MainWindow
             sender == StopWorker ? WorkerAction.Stop :
             sender == BackToLegacy ? WorkerAction.ReturnToLegacy : WorkerAction.Status;
         if (action == WorkerAction.Status) return;
+        if (action == WorkerAction.Stop && current.Mode == "Windows 服务" &&
+            !Confirm("停止当前账号的 Next Windows 服务并结束观察？下次启动请使用 Windows 服务管理器。")) return;
         var version = action == WorkerAction.Activate ? Selected?.Id : null;
         var label = Selected?.Label;
         if (action is WorkerAction.Activate or WorkerAction.Pause or WorkerAction.PauseHour &&
