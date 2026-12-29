@@ -154,7 +154,18 @@ public sealed class PreviewStore
     public PreviewData? Load()
     {
         if (!DatabaseExists()) return null;
-        using var db = Open(SqliteOpenMode.ReadOnly);
+        try { return Load(SqliteOpenMode.ReadOnly); }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 8 && File.Exists(DatabasePath + "-journal"))
+        {
+            // An interrupted save can leave a hot rollback journal. Only the
+            // existing Next database may be reopened to let SQLite undo it.
+            return Load(SqliteOpenMode.ReadWrite);
+        }
+    }
+
+    private PreviewData? Load(SqliteOpenMode mode)
+    {
+        using var db = Open(mode);
         using var tx = db.BeginTransaction(deferred: true);
         CheckDatabase(tx, false);
         try { return ReadSnapshot(tx); }

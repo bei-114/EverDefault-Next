@@ -55,6 +55,8 @@ dotnet publish App/Next.App.csproj -c Release -r win-x64 --self-contained true -
 
 `Model` 保留 2.x 数据模型和路径解析。`Core` 负责导入、规则分析与报告。`Storage` 负责 SQLite 快照。`App` 提供 WPF 界面。`Tests` 中的合成样本由 2.x 的 .NET Framework 模型与 Newtonsoft.Json 序列化器生成。`Smoke` 在不显示窗口的情况下渲染浅色、深色界面并检查关键交互。
 
+`Smoke` 还会在独立的临时目录启动一个测试进程，让它在 SQLite 事务提交前直接退出，再重新打开该测试库。若发现未完成的回滚日志，Next 允许 SQLite 在已有的本机预览库中做恢复。此过程不涉及 2.x 的数据目录。
+
 ## 项目来源
 
 本项目独立维护，感谢 BUGJI 提供原始规则模型、主题、图标和样例。详见 [来源说明](NOTICE.md) 和 [MIT 许可](LICENSE)。

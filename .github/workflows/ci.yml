@@ -29,7 +29,7 @@ jobs:
         run: dotnet build EverDefault.Next.slnx -c Release --no-restore
       - name: Test importer, analysis and SQLite
         run: dotnet test Tests/Next.Tests.csproj -c Release --no-build
-      - name: Render the WPF preview offscreen
+      - name: Test interrupted saves and render the WPF preview offscreen
         run: dotnet run --project Smoke/Next.Smoke.csproj -c Release --no-build -- artifacts/render Tests/sample-rules.json
       - name: Publish self-contained Windows x64
         run: dotnet publish App/Next.App.csproj -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o artifacts/win-x64

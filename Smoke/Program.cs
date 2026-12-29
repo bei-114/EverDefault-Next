@@ -14,6 +14,12 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--interrupt-test-save"])
+        {
+            RecoveryProbe.InterruptSave();
+            return;
+        }
+        RecoveryProbe.Verify();
         var app = new App();
         var window = new MainWindow();
         T Control<T>(string name) where T : FrameworkElement => (T)window.FindName(name);
