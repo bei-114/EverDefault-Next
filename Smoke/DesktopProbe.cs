@@ -53,9 +53,6 @@ internal static class DesktopProbe
             NextPreferences.Load(directory).Updates.Cadence == UpdateCadence.Off, "Opt out during a request.");
         Console.WriteLine("Desktop login gating, single-instance activation and persisted update schedule passed.");
 
-        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
-            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
-            Environment.GetEnvironmentVariable("CI") != "true") return;
         // All shortcuts stay in the new disposable test directory. Never call
         // ForCurrentUser or launch a link, and never point one at an actual exe.
         var fixture = new LoginShortcut(Path.Combine(directory, "Example.exe"), Path.Combine(directory, "Test.lnk"));

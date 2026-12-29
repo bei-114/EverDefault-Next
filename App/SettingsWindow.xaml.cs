@@ -188,7 +188,9 @@ public partial class SettingsWindow : Window
     internal sealed record LoginShortcut(string Executable, string PathName)
     {
         private const string LegacyDescription = "EverDefault Next · 打开主窗口";
-        private const string Description = "EverDefault Next · 登录后打开桌面端";
+        // WSH can round-trip a description through the Windows ANSI code page.
+        // Keep the new identity stable on machines with different UI languages.
+        private const string Description = "EverDefault Next - Open desktop at sign-in";
         private const string LoginFlag = "--login";
         public static LoginShortcut ForCurrentUser()
         {
@@ -275,18 +277,26 @@ public partial class SettingsWindow : Window
                     !string.Equals((string)link.WorkingDirectory, Path.GetDirectoryName(Executable), StringComparison.OrdinalIgnoreCase) ||
                     (int)link.WindowStyle != 1)
                     throw new InvalidDataException();
-                return ((string)link.Description, (string)link.Arguments) switch
-                {
-                    (LegacyDescription, "") => LoginKind.Legacy,
-                    (Description, LoginFlag) => LoginKind.Current,
-                    _ => throw new InvalidDataException()
-                };
+                string? description = (string?)link.Description;
+                string? arguments = (string?)link.Arguments;
+                if (description == Description && arguments == LoginFlag) return LoginKind.Current;
+                if (string.IsNullOrEmpty(arguments) &&
+                    (description == LegacyDescription || description == LegacySystemText()))
+                    return LoginKind.Legacy;
+                throw new InvalidDataException("登录快捷方式的描述或参数与当前安装不符。");
             }
             finally
             {
                 if (handle != null) Marshal.ReleaseComObject(handle);
                 Marshal.ReleaseComObject(shell);
             }
+        }
+
+        private static string LegacySystemText()
+        {
+            var text = Marshal.StringToCoTaskMemAnsi(LegacyDescription);
+            try { return Marshal.PtrToStringAnsi(text)!; }
+            finally { Marshal.FreeCoTaskMem(text); }
         }
     }
 }
