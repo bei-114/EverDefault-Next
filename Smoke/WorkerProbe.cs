@@ -20,6 +20,7 @@ internal static class WorkerProbe
             throw new InvalidOperationException("The package test requires a fresh hosted runner.");
 
         var full = Path.GetFullPath(executable);
+        VerifyDesktop(full);
         using var process = Process.Start(new ProcessStartInfo(full, "--worker")
         {
             UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(full)!, CreateNoWindow = true
@@ -44,6 +45,36 @@ internal static class WorkerProbe
         {
             if (!process.HasExited) { process.Kill(); process.WaitForExit(); }
         }
+    }
+
+    private static void VerifyDesktop(string executable)
+    {
+        // The packaged fallback must remain reachable on login when the user
+        // has not opted in or this machine has no notification area.
+        Process Launch(string args) => Process.Start(new ProcessStartInfo(executable, args)
+        {
+            UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(executable)!,
+            WindowStyle = ProcessWindowStyle.Hidden
+        }) ?? throw new InvalidOperationException("Desktop did not launch.");
+        using var desktop = Launch("--login");
+        try
+        {
+            if (!desktop.WaitForInputIdle(15_000)) throw new TimeoutException("Desktop was not ready.");
+            using var duplicate = Launch("");
+            try
+            {
+                if (!duplicate.WaitForExit(10_000) || duplicate.ExitCode != 0 || desktop.HasExited)
+                    throw new InvalidOperationException("Second launch did not reuse the login instance.");
+            }
+            finally { if (!duplicate.HasExited) { duplicate.Kill(); duplicate.WaitForExit(); } }
+            desktop.Refresh();
+            if (!desktop.CloseMainWindow() || !desktop.WaitForExit(12_000) || desktop.ExitCode != 0)
+                throw new InvalidOperationException("Could not close the login fallback window.");
+            if (Directory.Exists(WindowsEnvironment.Root))
+                throw new InvalidOperationException("Login unexpectedly initialized a worker profile.");
+            Console.WriteLine("Packaged desktop login fallback, second launch and clean shutdown passed.");
+        }
+        finally { if (!desktop.HasExited) { desktop.Kill(); desktop.WaitForExit(); } }
     }
 
     // The test models an offline legacy instance. Only the generated test

@@ -1,4 +1,6 @@
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 using WinRegistry = Microsoft.Win32.Registry;
@@ -33,6 +35,30 @@ public sealed class ExplorerWindowsTests
             Assert.False(desktop);
             return OpenPath(TestKey);
         }
+    }
+
+    [Fact]
+    public void OnlyEquivalentParentDefaultsCanStandInForUnmarkedInheritance()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        static CommonAce Entry(int mask, bool marked = false) => new(
+            AceFlags.ContainerInherit | (marked ? AceFlags.Inherited : 0), AceQualifier.AccessAllowed, mask,
+            new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), false, null);
+        static RawAcl List(params CommonAce[] entries)
+        {
+            var result = new RawAcl(2, entries.Length);
+            foreach (var entry in entries) result.InsertAce(result.Count, entry);
+            return result;
+        }
+        var parent = List(Entry(1), Entry(2));
+        var equal = List(Entry(1, true), Entry(2));
+        Assert.True(ExplorerWindowsStore.MatchesParentDefaults(parent, equal));
+        Assert.True(equal[0].IsInherited);
+        Assert.False(ExplorerWindowsStore.MatchesParentDefaults(parent, List(Entry(2), Entry(1))));
+        Assert.False(ExplorerWindowsStore.MatchesParentDefaults(parent, List(Entry(1))));
+        Assert.False(ExplorerWindowsStore.MatchesParentDefaults(parent, List(Entry(1), Entry(3))));
+        Assert.False(ExplorerWindowsStore.MatchesParentDefaults(parent, List(Entry(1), Entry(2), Entry(4))));
+        Assert.False(ExplorerWindowsStore.MatchesParentDefaults(null, equal));
     }
 
     [HostedFact]

@@ -82,9 +82,34 @@ internal class ExplorerWindowsStore : IExplorerStore
         if (current.Owner != inherited.Owner || current.DiscretionaryAcl is not { } acl ||
             acl.Count == 0 || current.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclProtected))
             throw Complex();
-        // A custom explicit permission cannot be reproduced by ordinary creation.
-        for (int i = 0; i < acl.Count; i++)
-            if (!acl[i].IsInherited) throw Complex();
+        // Registry children created without an explicit security descriptor
+        // can have the same default permissions without the inherited marker.
+        // Do not infer this from the owner alone. Compare every propagating
+        // entry in order, including its type, identity, flags and access mask.
+        if (!acl.Cast<GenericAce>().All(a => a.IsInherited) &&
+            !MatchesParentDefaults(inherited.DiscretionaryAcl, acl)) throw Complex();
+    }
+
+    internal static bool MatchesParentDefaults(RawAcl? parent, RawAcl child)
+    {
+        if (parent == null || child.Count == 0 || parent.Revision != child.Revision) return false;
+        int index = 0;
+        foreach (GenericAce source in parent)
+        {
+            if (source is not CommonAce || source.PropagationFlags != PropagationFlags.None) return false;
+            if ((source.AceFlags & AceFlags.ContainerInherit) == 0)
+            {
+                if ((source.AceFlags & AceFlags.ObjectInherit) != 0) return false;
+                continue;
+            }
+            if (index >= child.Count) return false;
+            var expected = source.Copy();
+            var actual = child[index++].Copy();
+            expected.AceFlags &= ~AceFlags.Inherited;
+            actual.AceFlags &= ~AceFlags.Inherited;
+            if (!expected.Equals(actual)) return false;
+        }
+        return index == child.Count;
     }
 
     private static ExplorerLeaf Read(SafeRegistryHandle key)
