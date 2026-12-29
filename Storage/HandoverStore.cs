@@ -86,7 +86,7 @@ public sealed class HandoverStore(string root)
         return path;
     }
 
-    private static bool IsVersion(string? value) =>
+    public static bool IsVersion(string? value) =>
         value is { Length: 86 } && value[Stamp.Length] == '-' &&
         DateTime.TryParseExact(value[..Stamp.Length], Stamp, CultureInfo.InvariantCulture,
             DateTimeStyles.None, out _) &&

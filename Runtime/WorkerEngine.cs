@@ -8,6 +8,7 @@ public sealed class WorkerEngine : IDisposable
     private readonly IRuntimeEnvironment _environment;
     private readonly string _mode;
     private readonly FileStream _lease;
+    private readonly ActiveProtection _protection;
     private ObservationSession? _active;
     private string? _notice;
     private Guid _revision = Guid.NewGuid();
@@ -21,6 +22,7 @@ public sealed class WorkerEngine : IDisposable
         _mode = mode;
         _versions = new HandoverStore(root);
         _journal = new RuntimeJournal(root);
+        _protection = new ActiveProtection(root, environment.Values, LegacyRunning);
         Directory.CreateDirectory(root);
         _lease = File.Open(Path.Combine(root, "worker.lock"), FileMode.OpenOrCreate,
             FileAccess.ReadWrite, FileShare.None);
@@ -56,7 +58,7 @@ public sealed class WorkerEngine : IDisposable
             throw new InvalidOperationException("该备份未启用全局保护，请在 2.x 核对后重新备份。");
         _active?.Flush(_journal);
         var progress = _journal.ReadProgress(version);
-        var candidate = new ObservationSession(version, data, progress, _environment, paused, now);
+        var candidate = new ObservationSession(version, data, progress, _environment, paused, now, _protection);
         try
         {
             candidate.Flush(_journal);
@@ -70,6 +72,7 @@ public sealed class WorkerEngine : IDisposable
         }
 
         var previous = _active;
+        _protection.Disarm();
         _active = candidate;
         previous?.Dispose();
         _revision = Guid.NewGuid();
@@ -83,6 +86,7 @@ public sealed class WorkerEngine : IDisposable
     {
         // A full disk or locked checkpoint must never hold the feed open.
         _legacyBlocked = true;
+        _protection.Disarm();
         var previous = _active;
         previous?.Dispose();
         _active = null;
@@ -103,7 +107,7 @@ public sealed class WorkerEngine : IDisposable
 
     public WorkerReply Execute(WorkerRequest request, DateTime now)
     {
-        if (request.Protocol != 2 || !Enum.IsDefined(request.Action))
+        if (request.Protocol != 3 || !Enum.IsDefined(request.Action))
             return new(null, "协议版本或命令不兼容。");
         if (request.Action != WorkerAction.Status && request.Revision != _revision)
             return new(Status(), "运行状态已变化，请刷新后重试。");
@@ -112,6 +116,22 @@ public sealed class WorkerEngine : IDisposable
             switch (request.Action)
             {
                 case WorkerAction.Status: break;
+                case WorkerAction.Protect:
+                case WorkerAction.RepairOnce:
+                    if (_active == null || _legacyBlocked || request.Version != _active.Version)
+                        throw new InvalidOperationException("保护版本与当前运行版本不一致。");
+                    _revision = Guid.NewGuid();
+                    _protection.Enable(_active, request.RuleId, now, request.Action == WorkerAction.RepairOnce);
+                    break;
+                case WorkerAction.Disarm:
+                    _protection.Disarm();
+                    _revision = Guid.NewGuid();
+                    break;
+                case WorkerAction.Undo:
+                case WorkerAction.KeepChanges:
+                    _revision = Guid.NewGuid();
+                    _protection.Resolve(request.Version, request.Action == WorkerAction.Undo);
+                    break;
                 case WorkerAction.Activate:
                     if (string.IsNullOrWhiteSpace(request.Version)) throw new InvalidDataException("请先选择版本。");
                     Activate(request.Version, false, now);
@@ -155,7 +175,11 @@ public sealed class WorkerEngine : IDisposable
                 return;
             }
         }
+        var before = _protection.Status;
         _active.Tick(now);
+        var after = _protection.Status;
+        if (before.Pending != after.Pending || before.Armed.Length != after.Armed.Length ||
+            before.JournalFault != after.JournalFault) _revision = Guid.NewGuid();
         if (!_active.Dirty || now < _flush) return;
         _flush = now.AddSeconds(2);
         try
@@ -169,8 +193,12 @@ public sealed class WorkerEngine : IDisposable
         }
     }
 
-    public WorkerStatus Status() => _active?.Status(_revision, _mode, _notice) ??
-        new(_revision, null, _mode, false, 0, 0, 0, 0, 0, 0, 0, _notice, []);
+    public WorkerStatus Status()
+    {
+        var current = _active?.Status(_revision, _mode, _notice) ??
+            new WorkerStatus(_revision, null, _mode, false, 0, 0, 0, 0, 0, 0, 0, _notice, []);
+        return current with { Protection = _protection.Status };
+    }
 
     public void Dispose()
     {

@@ -30,7 +30,7 @@ internal static class Program
             return;
         }
         RecoveryProbe.Verify();
-        var observed = WorkerProbe.Verify();
+        var (observed, protectedReport) = WorkerProbe.Verify();
         var app = new App();
         var window = new MainWindow();
         T Control<T>(string name) where T : FrameworkElement => (T)window.FindName(name);
@@ -62,8 +62,15 @@ internal static class Program
         window.ShowRuntime(observed, [observed.Version!]);
         Check(Control<Button>("CheckWorker").IsEnabled && !Control<Button>("StartWorker").IsEnabled, "worker controls");
         Render("runtime");
+        Check(Control<Button>("Undo").IsEnabled && Control<Button>("Disarm").IsEnabled, "undo and disarm");
+        window.ShowActiveReport(observed.Version!, protectedReport);
+        Check(!Control<Button>("ProtectRule").IsEnabled && Control<Button>("RepairRule").IsEnabled, "armed rule");
+        Control<ListBox>("Rules").SelectedIndex = 1;
+        Check(Control<Button>("ProtectRule").IsEnabled, "eligible schedule");
+        Render("protection");
         var demo = Preview.Demo();
         window.ShowReport(demo);
+        Check(Control<StackPanel>("ProtectionDetail").Visibility == Visibility.Collapsed, "offline report cannot write");
         var list = Control<ListBox>("Rules");
         var filter = Control<TextBox>("Search");
         Check(list.Items.Count == 8 && list.SelectedIndex == 0, "demo");

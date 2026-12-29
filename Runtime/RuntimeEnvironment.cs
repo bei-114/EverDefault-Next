@@ -14,6 +14,7 @@ public interface IChangeFeed : IDisposable
 
 public interface IRuntimeEnvironment
 {
+    IValueStore? Values => null;
     bool LegacyRunning { get; }
     OsFamily SystemVersion { get; }
     IChangeFeed Subscribe(Action<Guid> notify);
@@ -23,6 +24,18 @@ public interface IRuntimeEnvironment
 [SupportedOSPlatform("windows")]
 public sealed class WindowsEnvironment : IRuntimeEnvironment
 {
+    // An SCM service or an elevated desktop process never gets the writer.
+    public IValueStore? Values
+    {
+        get
+        {
+            if (!Environment.UserInteractive) return null;
+            using var identity = WindowsIdentity.GetCurrent();
+            return identity.IsAuthenticated && !identity.IsSystem &&
+                !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)
+                ? new WindowsValueStore() : null;
+        }
+    }
     public static string Root => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
             Environment.SpecialFolderOption.DoNotVerify), "EverDefault.Next", "runtime");
@@ -33,7 +46,7 @@ public sealed class WindowsEnvironment : IRuntimeEnvironment
         {
             using var identity = WindowsIdentity.GetCurrent();
             var user = identity.User?.Value ?? throw new InvalidOperationException("缺少 Windows 用户标识。");
-            return $"EverDefault.Next.v2.{user}";
+            return $"EverDefault.Next.v3.{user}";
         }
     }
 

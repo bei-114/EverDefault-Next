@@ -29,7 +29,7 @@ public partial class MainWindow : Window
         RuntimePage.Visibility = sender == RuntimeTab ? Visibility.Visible : Visibility.Collapsed;
         if (sender == RuntimeTab)
         {
-            Status.Text = "仅观察，不会执行原规则的写入或删除操作。";
+            Status.Text = "归档与启用版本不会授予写入权限。";
             if (IsLoaded) RefreshWorker(sender, e);
         }
         else if (sender == HomeTab && _report == null) Status.Text = "尚未打开备份";
@@ -64,6 +64,7 @@ public partial class MainWindow : Window
     public void ShowReport(ReviewReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
+        _protectionVersion = null;
         _report = null;
         Search.Clear();
         AllFilter.IsChecked = true;
@@ -148,6 +149,7 @@ public partial class MainWindow : Window
 
     private void ShowDetails(RulePreview? row)
     {
+        ShowProtectionDetail(row);
         Detail.DataContext = row;
         Detail.Visibility = row == null ? Visibility.Collapsed : Visibility.Visible;
         NoSelection.Visibility = row == null ? Visibility.Visible : Visibility.Collapsed;
@@ -206,6 +208,7 @@ public partial class MainWindow : Window
 
     private void OnDismiss(object sender, RoutedEventArgs e)
     {
+        _protectionVersion = null;
         _report = null;
         Rules.ItemsSource = null;
         ShowDetails(null);

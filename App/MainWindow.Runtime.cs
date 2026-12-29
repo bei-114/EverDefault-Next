@@ -35,7 +35,8 @@ public partial class MainWindow
     {
         _refresh.Tick += async (_, _) =>
         {
-            if (!_busy && RuntimeTab.IsChecked == true) await PollAsync();
+            if (!_busy && (RuntimeTab.IsChecked == true || _protectionVersion != null ||
+                _worker?.Protection?.Armed.Length > 0)) await PollAsync();
         };
         Loaded += (_, _) => _refresh.Start();
         Closed += (_, _) =>
@@ -83,7 +84,8 @@ public partial class MainWindow
         {
             null => "后台未连接",
             { Version: null } => "后台已就绪",
-            _ => (state.Paused ? "已暂停" : "观察中") + "    ·    " + EditionName(state.Version)
+            _ => (state.Paused ? "已暂停" : state.Protection?.Armed.Length > 0 ? "保护中" : "观察中") +
+                "    ·    " + EditionName(state.Version)
         };
         WorkerMetrics.Text = state?.Version == null
             ? "启用归档版本后，实时监听和定时检查将按规则自动运行。"
@@ -95,6 +97,7 @@ public partial class MainWindow
         if (previous?.Revision != state?.Revision || previous?.Checks != state?.Checks)
             Events.ItemsSource = state?.Recent;
         NoEvents.Visibility = state?.Recent.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        UpdateProtection(state);
         SetControls();
     }
 

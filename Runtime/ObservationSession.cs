@@ -9,6 +9,7 @@ internal sealed class ObservationSession : IDisposable
 {
     private readonly PreviewData _data;
     private readonly IRuntimeEnvironment _environment;
+    private readonly ActiveProtection _protection;
     private readonly RuleScheduler _scheduler = new();
     private readonly Dictionary<Guid, BaselineRecord[]> _baselines;
     private readonly Queue<Observation> _recent = new();
@@ -26,11 +27,12 @@ internal sealed class ObservationSession : IDisposable
     public string? Warning { get; private set; }
 
     public ObservationSession(string version, PreviewData data, Progress? progress,
-        IRuntimeEnvironment environment, bool paused, DateTime now)
+        IRuntimeEnvironment environment, bool paused, DateTime now, ActiveProtection protection)
     {
         Version = version;
         _data = data;
         _environment = environment;
+        _protection = protection;
         _baselines = data.Baselines.GroupBy(b => b.RuleId).ToDictionary(g => g.Key, g => g.ToArray());
         if (progress != null)
         {
@@ -98,6 +100,34 @@ internal sealed class ObservationSession : IDisposable
         if (_manual.Count == 0) throw new InvalidOperationException("没有当前可以检查的规则。");
     }
 
+    public (RuleBase Rule, ProtectionPlan Plan) Plan(Guid id, DateTime now)
+    {
+        if (now >= _nextBoundary) Configure(now);
+        if (_paused || _data.Settings?.MonitoringEnabled != true || _data.Settings.PauseUntilUtc > now ||
+            !_rules.TryGetValue(id, out var rule) || rule.PausedUntilUtc > now ||
+            !rule.Supports(_environment.SystemVersion))
+            throw new InvalidOperationException("该规则已暂停、存在冲突或不适用于当前系统，无法修复。");
+        var plan = ProtectionPolicy.Plan(rule, _baselines.GetValueOrDefault(rule.Id) ?? []);
+        if (plan.Rejection != null || plan.Values.Count == 0)
+            throw new InvalidOperationException(plan.Rejection ?? "没有符合条件的目标。");
+
+        // Never grant two different rules ownership of one value. Also exclude
+        // overlaps that cannot be resolved without expanding imported wildcards.
+        foreach (var other in _data.Rules.OfType<CustomRegistryRule>())
+        {
+            if (other.Id == id || !other.Enabled ||
+                !string.Equals(other.ValueName, plan.Values[0].Target.Name, StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var path in other.KeyPatterns)
+            {
+                if (path.IndexOfAny(['*', '?']) >= 0 || plan.Values.Any(item =>
+                        path.Equals(@"HKCU\" + item.Target.SubKey, StringComparison.OrdinalIgnoreCase) ||
+                        path.Equals(@"HKEY_CURRENT_USER\" + item.Target.SubKey, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("其他规则可能影响同一目标，请先消除重复或重叠范围。");
+            }
+        }
+        return (rule, plan);
+    }
+
     public void Tick(DateTime now)
     {
         if (now >= _nextBoundary) Configure(now);
@@ -123,14 +153,14 @@ internal sealed class ObservationSession : IDisposable
         foreach (var id in due)
         {
             bool success = false;
-            try { success = Inspect(_rules[id], now); }
+            try { success = Inspect(_rules[id], now, automatic: true); }
             finally { _scheduler.Complete(id, now, success); }
         }
         for (int i = 0; i < 64 && _manual.TryDequeue(out var id); i++)
             if (!due.Contains(id)) Inspect(_rules[id], now);
     }
 
-    private bool Inspect(RuleBase rule, DateTime now)
+    private bool Inspect(RuleBase rule, DateTime now, bool automatic = false)
     {
         Inspection result;
         try { result = _environment.Inspect(rule, _baselines.GetValueOrDefault(rule.Id) ?? []); }
@@ -138,13 +168,19 @@ internal sealed class ObservationSession : IDisposable
         {
             result = new(false, null, "读取失败，未推断目标是否存在。");
         }
+        if (automatic) result = _protection.AfterInspection(this, rule, result, now);
+        Record(rule, result, now);
+        return result.Success;
+    }
+
+    public void Record(RuleBase rule, Inspection result, DateTime now)
+    {
         _checks++;
         Dirty = true;
         if (_recent.Count >= 60) _recent.Dequeue();
         var name = string.IsNullOrWhiteSpace(rule.Name) ? "未命名规则" : rule.Name;
         _recent.Enqueue(new(now, rule.Id, name[..Math.Min(name.Length, 96)], result.Success,
             result.Matches, result.Message[..Math.Min(result.Message.Length, 240)]));
-        return result.Success;
     }
 
     public Progress Checkpoint() => new(1, Version, new(_scheduler.Snapshot()), _checks, _recent.ToArray());

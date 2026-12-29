@@ -12,10 +12,14 @@ public sealed record Observation(DateTime CheckedUtc, Guid RuleId, string RuleNa
 
 public sealed record WorkerStatus(Guid Revision, string? Version, string Mode, bool Paused,
     int Rules, int Monitored, int Scheduled, int Manual, int Watchers, int Fallback,
-    long Checks, string? Notice, IReadOnlyList<Observation> Recent);
+    long Checks, string? Notice, IReadOnlyList<Observation> Recent, ProtectionStatus? Protection = null);
 
-public enum WorkerAction { Status, Activate, Pause, Resume, Check, ReturnToLegacy, Stop }
+public enum WorkerAction
+{
+    Status, Activate, Pause, Resume, Check, ReturnToLegacy, Stop,
+    Protect, Disarm, RepairOnce, Undo, KeepChanges
+}
 public sealed record WorkerRequest(WorkerAction Action, Guid Revision = default, string? Version = null,
-    [property: System.Text.Json.Serialization.JsonRequired] int Protocol = 2);
+    [property: System.Text.Json.Serialization.JsonRequired] int Protocol = 3, Guid RuleId = default);
 public sealed record WorkerReply(WorkerStatus? Status, string? Error = null,
-    [property: System.Text.Json.Serialization.JsonRequired] int Protocol = 2);
+    [property: System.Text.Json.Serialization.JsonRequired] int Protocol = 3);

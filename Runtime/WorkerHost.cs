@@ -5,8 +5,8 @@ using System.Text.Json;
 
 namespace EverDefault.Next;
 
-// One bounded request per connection. No registry paths, shell commands, arbitrary
-// files or settings are accepted over IPC. Both pipe endpoints require the same user.
+// Only rule IDs from the active snapshot can be authorized. No registry paths,
+// values, shell commands or files arrive over IPC. Both peers must be the same user.
 public static class WorkerHost
 {
     private const PipeOptions Options = PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
@@ -21,7 +21,7 @@ public static class WorkerHost
         await pipe.ConnectAsync(800, timeout.Token).ConfigureAwait(false);
         await Write(pipe, request, timeout.Token).ConfigureAwait(false);
         var reply = await Read<WorkerReply>(pipe, 256 * 1024, timeout.Token).ConfigureAwait(false);
-        if (reply.Protocol != 2) throw new InvalidDataException("后台协议版本不兼容。");
+        if (reply.Protocol != 3) throw new InvalidDataException("后台协议版本不兼容。");
         return reply;
     }
 

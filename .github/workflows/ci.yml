@@ -2,7 +2,7 @@ name: Windows preview
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'verify/**']
   pull_request:
   workflow_dispatch:
 
@@ -27,8 +27,16 @@ jobs:
         run: dotnet restore EverDefault.Next.slnx
       - name: Build
         run: dotnet build EverDefault.Next.slnx -c Release --no-restore
-      - name: Test storage, scheduler, handoff and Windows registry events
-        run: dotnet test Tests/Next.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
+      - name: Test storage, scheduling, consent, registry events, repair and undo
+        shell: pwsh
+        run: |
+          dotnet test Tests/Next.Tests.csproj -c Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFileName=results.trx" --results-directory artifacts/tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content -Raw artifacts/tests/results.trx
+          foreach ($name in 'NativeSignalIsSharedRearmedAndReconfigured','HostedRoundTripChecksNamedValuesAndRejectsConcurrentChanges','NativeChangeRequiresConsentAndUndoRestoresThePreGrantValue') {
+            $passed = $report.TestRun.Results.UnitTestResult | Where-Object { $_.testName.EndsWith(".$name") -and $_.outcome -eq 'Passed' }
+            if (-not $passed) { throw "Required isolated Windows test did not pass: $name" }
+          }
       - name: Test worker IPC, crash recovery and the WPF preview
         run: dotnet run --project Smoke/Next.Smoke.csproj -c Release --no-build -- artifacts/render Tests/sample-rules.json
       - name: Publish self-contained Windows x64

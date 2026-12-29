@@ -48,23 +48,38 @@ internal static class WorkerProbe
 
     // The test models an offline legacy instance. Only the generated test
     // paths below are observed, even on a workstation already running 2.x.
-    private sealed class ProbeEnvironment : IRuntimeEnvironment
+    // A file in the disposable profile stands in for the one writable value.
+    // This also lets the parent verify the actual state after killing the child.
+    private sealed class ProbeEnvironment(Guid token) : IRuntimeEnvironment, IValueStore
     {
+        private readonly string _file = SampleFile(token);
+        public IValueStore Values => this;
+        public ProtectedValue Read(ValueTarget target) => new(true, "String", File.ReadAllText(_file));
+        public bool TryReplace(ValueTarget target, ProtectedValue expected, ProtectedValue desired)
+        {
+            if (Read(target) != expected || !desired.Exists || target.Name != "Theme") return false;
+            File.WriteAllText(_file, desired.Data);
+            return true;
+        }
         public bool LegacyRunning => false;
         public OsFamily SystemVersion => OsFamily.Win11;
         public IChangeFeed Subscribe(Action<Guid> notify) => new WindowsEnvironment().Subscribe(notify);
         public Inspection Inspect(RuleBase rule, IReadOnlyList<BaselineRecord> baselines) =>
-            RegistryInspector.Check(rule, baselines);
+            rule is CustomRegistryRule { ValueName: "Theme" } setting
+                ? new(true, File.ReadAllText(_file) == setting.ExpectedData, "已检查示例应用的配色偏好。")
+                : RegistryInspector.Check(rule, baselines);
     }
+
+    private static string SampleFile(Guid token) => $"theme-{token:N}.txt";
 
     public static void Host(Guid token)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(75));
         WorkerHost.RunAsync(Path.GetFullPath(Folder), Pipe(token), "用户进程",
-            new ProbeEnvironment(), limit.Token).GetAwaiter().GetResult();
+            new ProbeEnvironment(token), limit.Token).GetAwaiter().GetResult();
     }
 
-    public static WorkerStatus Verify()
+    public static (WorkerStatus Observed, ReviewReport Report) Verify()
     {
         var root = Directory.CreateTempSubdirectory("ed-next-");
         var token = Guid.NewGuid();
@@ -72,25 +87,29 @@ internal static class WorkerProbe
         var copy = root.CreateSubdirectory("input").FullName;
         try
         {
-            object Sample(string name, RuleMode mode) => new Dictionary<string, object>
+            var theme = Path.Combine(root.FullName, SampleFile(token));
+            File.WriteAllText(theme, "light");
+            object Sample(string name, string value, RuleMode mode) => new Dictionary<string, object>
             {
                 ["$type"] = "EverDefault.Core.Model.CustomRegistryRule, EverDefault.Core",
                 ["Id"] = Guid.NewGuid(), ["Name"] = name, ["Mode"] = (int)mode, ["IntervalSeconds"] = 5,
-                ["ValueName"] = name, ["Action"] = (int)RuleAction.LogOnly, ["MatchType"] = (int)ValueMatchType.Exact,
-                ["ExpectedKind"] = "String", ["ExpectedData"] = "demo",
-                ["KeyPatterns"] = new[] { @"HKCU\Software\EverDefault.Next.Test." + token.ToString("N") }
+                ["ValueName"] = value, ["Action"] = (int)RuleAction.Restore, ["MatchType"] = (int)ValueMatchType.Exact,
+                ["ExpectedKind"] = "String", ["ExpectedData"] = value == "Theme" ? "dark" : "demo",
+                ["KeyPatterns"] = new[] { @"HKCU\Software\EverDefaultNextTests\" + token.ToString("N") }
             };
-            var samples = new[] { Sample("编辑器配色", RuleMode.Monitor), Sample("工具栏布局", RuleMode.Schedule),
-                Sample("字体大小", RuleMode.Manual) };
+            var samples = new[] { Sample("编辑器配色", "Theme", RuleMode.Monitor),
+                Sample("工具栏布局", "Layout", RuleMode.Schedule), Sample("字体大小", "FontSize", RuleMode.Manual) };
             File.WriteAllText(Path.Combine(copy, "rules.json"), JsonSerializer.Serialize(samples));
             File.WriteAllText(Path.Combine(copy, "settings.json"), JsonSerializer.Serialize(new AppSettings()));
             File.WriteAllText(Path.Combine(copy, "baselines.json"), "[]");
             var archive = new HandoverStore(engine);
             var version = archive.Capture(copy);
+            var report = Preview.Analyze(archive.Load(version));
 
-            WorkerStatus Call(WorkerAction action = WorkerAction.Status, Guid revision = default, string? selected = null)
+            WorkerStatus Call(WorkerAction action = WorkerAction.Status, Guid revision = default,
+                string? selected = null, Guid id = default)
             {
-                var result = WorkerHost.SendAsync(Pipe(token), new(action, revision, selected)).GetAwaiter().GetResult();
+                var result = WorkerHost.SendAsync(Pipe(token), new(action, revision, selected, RuleId: id)).GetAwaiter().GetResult();
                 return result.Error == null && result.Status != null
                     ? result.Status : throw new InvalidOperationException(result.Error);
             }
@@ -138,6 +157,10 @@ internal static class WorkerProbe
                     observed = WaitFor(writer, s => s.Recent.Select(e => e.RuleId).Distinct().Count() == 3);
                     if (observed.Recent.Any(row => !row.Success || row.Matches != false))
                         throw new InvalidOperationException("Incorrect comparison of a missing test target.");
+                    if (File.ReadAllText(theme) != "light") throw new InvalidOperationException("Unexpected write.");
+                    observed = Call(WorkerAction.Protect, observed.Revision, version, report.Rows[0].Id);
+                    if (File.ReadAllText(theme) != "dark" || observed.Protection is not { Pending: 1, Armed.Length: 1 })
+                        throw new InvalidOperationException("Protection was not applied.");
                     var paused = Call(WorkerAction.Pause, observed.Revision);
                     if (!paused.Paused) throw new InvalidOperationException("Pause not confirmed.");
                 }
@@ -156,7 +179,12 @@ internal static class WorkerProbe
                     var restored = WaitFor(reader, s => s.Version == version && s.Paused && s.Checks >= observed.Checks);
                     var active = Call(WorkerAction.Resume, restored.Revision);
                     if (active.Paused) throw new InvalidOperationException("Resume not confirmed.");
-                    var legacy = Call(WorkerAction.ReturnToLegacy, active.Revision);
+                    if (active.Protection is not { Pending: 1, Armed.Length: 0 })
+                        throw new InvalidOperationException("The grant must not survive a restart.");
+                    var undone = Call(WorkerAction.Undo, active.Revision, version);
+                    if (undone.Protection?.Pending != 0 || File.ReadAllText(theme) != "light")
+                        throw new InvalidOperationException("Undo did not restore the original preference.");
+                    var legacy = Call(WorkerAction.ReturnToLegacy, undone.Revision);
                     if (legacy.Version != null || legacy.Watchers != 0) throw new InvalidOperationException("Handoff failed.");
                     Call(WorkerAction.Stop, legacy.Revision);
                     if (!reader.WaitForExit(8000) || reader.ExitCode != 0)
@@ -174,7 +202,8 @@ internal static class WorkerProbe
                 if (!File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(Path.Combine(output, Path.GetFileName(path)))))
                     throw new InvalidDataException("Changed original bytes.");
             Console.WriteLine("Worker IPC, checks, abrupt exit, recovery, handoff, stop and file comparison passed.");
-            return observed;
+            Console.WriteLine("Protection IPC and undo after restart passed on an isolated preference.");
+            return (observed, report);
         }
         finally { root.Delete(recursive: true); }
     }
