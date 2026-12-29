@@ -14,12 +14,23 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--verify-package", var executable])
+        {
+            WorkerProbe.VerifyPackage(executable);
+            return;
+        }
         if (args is ["--interrupt-test-save"])
         {
             RecoveryProbe.InterruptSave();
             return;
         }
+        if (args is ["--probe-worker", var token])
+        {
+            WorkerProbe.Host(Guid.Parse(token));
+            return;
+        }
         RecoveryProbe.Verify();
+        var observed = WorkerProbe.Verify();
         var app = new App();
         var window = new MainWindow();
         T Control<T>(string name) where T : FrameworkElement => (T)window.FindName(name);
@@ -46,6 +57,11 @@ internal static class Program
         }
 
         Render("home");
+        Control<RadioButton>("RuntimeTab").IsChecked = true;
+        Check(Control<ScrollViewer>("RuntimePage").Visibility == Visibility.Visible, "runtime page");
+        window.ShowRuntime(observed, [observed.Version!]);
+        Check(Control<Button>("CheckWorker").IsEnabled && !Control<Button>("StartWorker").IsEnabled, "worker controls");
+        Render("runtime");
         var demo = Preview.Demo();
         window.ShowReport(demo);
         var list = Control<ListBox>("Rules");

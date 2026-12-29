@@ -1,0 +1,164 @@
+using System.Collections.Concurrent;
+using EverDefault.Core.Model;
+
+namespace EverDefault.Next;
+
+// Only the host loop mutates the plan. Native callbacks put IDs into a per-plan
+// set. They never touch the scheduler, call the UI or run a registry check.
+internal sealed class ObservationSession : IDisposable
+{
+    private readonly PreviewData _data;
+    private readonly IRuntimeEnvironment _environment;
+    private readonly RuleScheduler _scheduler = new();
+    private readonly Dictionary<Guid, BaselineRecord[]> _baselines;
+    private readonly Queue<Observation> _recent = new();
+    private readonly Queue<Guid> _manual = new();
+    private Dictionary<Guid, RuleBase> _rules = [];
+    private ConcurrentDictionary<Guid, byte> _changed = new();
+    private IChangeFeed? _feed;
+    private DateTime _nextBoundary, _reconcile;
+    private bool _paused;
+    private int _monitored, _scheduled, _manualCount;
+    private long _checks;
+    public string Version { get; }
+    public bool Dirty { get; private set; }
+    public bool UserPaused { get; private set; }
+    public string? Warning { get; private set; }
+
+    public ObservationSession(string version, PreviewData data, Progress? progress,
+        IRuntimeEnvironment environment, bool paused, DateTime now)
+    {
+        Version = version;
+        _data = data;
+        _environment = environment;
+        _baselines = data.Baselines.GroupBy(b => b.RuleId).ToDictionary(g => g.Key, g => g.ToArray());
+        if (progress != null)
+        {
+            _checks = progress.Checks;
+            foreach (var entry in progress.Recent) _recent.Enqueue(entry);
+        }
+        UserPaused = paused;
+        Configure(now, progress?.Due);
+    }
+
+    private void Configure(DateTime now, IReadOnlyDictionary<Guid, DateTime>? restored = null)
+    {
+        var settings = _data.Settings;
+        _paused = UserPaused || settings?.PauseUntilUtc > now;
+        _nextBoundary = DateTime.MaxValue;
+        if (settings?.PauseUntilUtc > now) _nextBoundary = settings.PauseUntilUtc.Value;
+        foreach (var rule in _data.Rules)
+            if (rule.PausedUntilUtc > now && rule.PausedUntilUtc < _nextBoundary)
+                _nextBoundary = rule.PausedUntilUtc.Value;
+
+        var os = settings?.OsOverride is OsFamily.Win7 or OsFamily.Win8 or OsFamily.Win10 or OsFamily.Win11
+            ? settings.OsOverride : _environment.SystemVersion;
+        var checks = PreviewEngine.Analyze(_data, now, os);
+        _rules = _data.Rules.Where((_, i) => checks[i].State is ReviewState.Ready or ReviewState.Review
+            or ReviewState.Paused).ToDictionary(rule => rule.Id);
+        var monitors = _rules.Values.Where(r => r.Mode == RuleMode.Monitor).ToArray();
+        _monitored = monitors.Length;
+        _scheduled = _rules.Values.Count(r => r.Mode == RuleMode.Schedule);
+        _manualCount = _rules.Count - _monitored - _scheduled;
+        _scheduler.Configure(_rules.Values, now, restored);
+        _manual.Clear();
+        Subscribe(monitors, now);
+    }
+
+    private void Subscribe(RuleBase[] monitors, DateTime now)
+    {
+        _feed?.Dispose();
+        _feed = null;
+        var inbox = new ConcurrentDictionary<Guid, byte>();
+        _changed = inbox;
+        _reconcile = now.AddSeconds(60);
+        Warning = null;
+        if (_paused || monitors.Length == 0) return;
+        try
+        {
+            _feed = _environment.Subscribe(id => inbox.TryAdd(id, 0));
+            _feed.Configure(monitors);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            _feed?.Dispose();
+            _feed = null;
+            Warning = "实时通知不可用，已改为定期补查。";
+        }
+        foreach (var rule in monitors) _scheduler.Notify(rule.Id, now);
+    }
+
+    public void RequestCheck(DateTime now)
+    {
+        if (now >= _nextBoundary) Configure(now);
+        if (_paused) throw new InvalidOperationException("暂停期间不能执行检查。");
+        if (_manual.Count != 0) throw new InvalidOperationException("上一次手动检查尚未结束。");
+        foreach (var rule in _rules.Values)
+            if (!(rule.PausedUntilUtc > now)) _manual.Enqueue(rule.Id);
+        if (_manual.Count == 0) throw new InvalidOperationException("没有当前可以检查的规则。");
+    }
+
+    public void Tick(DateTime now)
+    {
+        if (now >= _nextBoundary) Configure(now);
+        if (_paused) return;
+        if (now >= _reconcile && _monitored > 0 && (_feed == null || _feed.FallbackCount > 0))
+        {
+            // Reattach if a missing/deleted registry key has reappeared.
+            Subscribe(_rules.Values.Where(r => r.Mode == RuleMode.Monitor).ToArray(), now);
+        }
+        else if (now >= _reconcile)
+        {
+            // Even if a key was deleted/recreated or the computer slept, the
+            // next pass reads the current value rather than trusting an event.
+            foreach (var rule in _rules.Values)
+                if (rule.Mode == RuleMode.Monitor) _scheduler.Notify(rule.Id, now);
+            _reconcile = now.AddSeconds(60);
+        }
+        if (!_changed.IsEmpty)
+            foreach (var id in _changed.Keys)
+                if (_changed.TryRemove(id, out _)) _scheduler.Notify(id, now);
+
+        var due = _scheduler.TakeDue(now, 64);
+        foreach (var id in due)
+        {
+            bool success = false;
+            try { success = Inspect(_rules[id], now); }
+            finally { _scheduler.Complete(id, now, success); }
+        }
+        for (int i = 0; i < 64 && _manual.TryDequeue(out var id); i++)
+            if (!due.Contains(id)) Inspect(_rules[id], now);
+    }
+
+    private bool Inspect(RuleBase rule, DateTime now)
+    {
+        Inspection result;
+        try { result = _environment.Inspect(rule, _baselines.GetValueOrDefault(rule.Id) ?? []); }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            result = new(false, null, "读取失败，未推断目标是否存在。");
+        }
+        _checks++;
+        Dirty = true;
+        if (_recent.Count >= 60) _recent.Dequeue();
+        var name = string.IsNullOrWhiteSpace(rule.Name) ? "未命名规则" : rule.Name;
+        _recent.Enqueue(new(now, rule.Id, name[..Math.Min(name.Length, 96)], result.Success,
+            result.Matches, result.Message[..Math.Min(result.Message.Length, 240)]));
+        return result.Success;
+    }
+
+    public Progress Checkpoint() => new(1, Version, new(_scheduler.Snapshot()), _checks, _recent.ToArray());
+
+    public void Flush(RuntimeJournal journal)
+    {
+        journal.Save(Checkpoint());
+        Dirty = false;
+    }
+
+    public WorkerStatus Status(Guid revision, string mode, string? notice) => new(revision, Version, mode, _paused,
+        _data.Rules.Count, _monitored, _scheduled, _manualCount, _feed?.ActiveCount ?? 0,
+        _feed?.FallbackCount ?? _monitored, _checks, notice ?? Warning ??
+        (_paused && !UserPaused ? "2.x 全局暂停尚未到期。" : null), _recent.Reverse().ToArray());
+
+    public void Dispose() => _feed?.Dispose();
+}

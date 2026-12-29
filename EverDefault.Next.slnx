@@ -2,6 +2,7 @@
   <Project Path="Model/Next.Model.csproj" />
   <Project Path="Core/Next.Core.csproj" />
   <Project Path="Storage/Next.Storage.csproj" />
+  <Project Path="Runtime/Next.Runtime.csproj" />
   <Project Path="App/Next.App.csproj" />
   <Project Path="Tests/Next.Tests.csproj" />
   <Project Path="Smoke/Next.Smoke.csproj" />

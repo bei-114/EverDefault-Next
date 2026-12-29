@@ -9,6 +9,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
     <ProjectReference Include="../Core/Next.Core.csproj" />
     <ProjectReference Include="../Storage/Next.Storage.csproj" />
+    <ProjectReference Include="../Runtime/Next.Runtime.csproj" />
     <None Update="sample-rules.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/v2/*.json" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />

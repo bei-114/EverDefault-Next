@@ -23,4 +23,5 @@ Next 的窗口参照上游应用的布局和视觉风格。新增的代码也按
 
 * .NET runtime and Windows Desktop Runtime — Copyright (c) .NET Foundation and Contributors. [MIT](licenses/DotNet-MIT.txt) · [Third-party notices](licenses/DotNet-ThirdParty.txt)
 * [Microsoft.Data.Sqlite.Core](https://www.nuget.org/packages/Microsoft.Data.Sqlite.Core) — © Microsoft Corporation. All rights reserved. [MIT](licenses/DotNet-MIT.txt)
+* System.ServiceProcess.ServiceController and System.Diagnostics.EventLog — © Microsoft Corporation. All rights reserved. [MIT](licenses/DotNet-MIT.txt)
 * [SQLitePCLRaw.core and SQLitePCLRaw.provider.winsqlite3](https://github.com/ericsink/SQLitePCL.raw) — Copyright 2014-2024 SourceGear, LLC. [Apache License 2.0](licenses/Apache-2.0.txt)

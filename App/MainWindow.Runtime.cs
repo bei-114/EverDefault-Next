@@ -1,0 +1,252 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace EverDefault.Next.Desktop;
+
+public partial class MainWindow
+{
+    private sealed record Edition(string Id)
+    {
+        public string Label => EditionName(Id);
+    }
+
+    private readonly HandoverStore _archive = new(WindowsEnvironment.Root);
+    private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromSeconds(2) };
+    private WorkerStatus? _worker;
+    private Process? _child;
+    private bool _polling, _closed;
+    private int _attempts, _epoch;
+    private Edition? Selected => Versions.SelectedItem as Edition;
+
+    private static string EditionName(string id)
+    {
+        if (id.Length != 86 || !DateTime.TryParseExact(id[..21], "yyyyMMddHHmmssfffffff",
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date))
+            return "未知版本";
+        return $"{date.ToLocalTime():yyyy-MM-dd  HH:mm:ss}    ·    {id[22..30]}";
+    }
+
+    private void SetupRuntime()
+    {
+        _refresh.Tick += async (_, _) =>
+        {
+            if (!_busy && RuntimeTab.IsChecked == true) await PollAsync();
+        };
+        Loaded += (_, _) => _refresh.Start();
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _refresh.Stop();
+            _child?.Dispose();
+        };
+    }
+
+    private void UpdateVersions(IReadOnlyList<string> versions, string? select)
+    {
+        var editions = versions.Select(id => new Edition(id)).ToList();
+        Versions.ItemsSource = editions;
+        Versions.SelectedItem = editions.Find(v => v.Id == select) ?? editions.FirstOrDefault();
+        SetControls();
+    }
+
+    private void OnVersion(object sender, SelectionChangedEventArgs e) => SetControls();
+
+    public void ShowRuntime(WorkerStatus state, IReadOnlyList<string> versions)
+    {
+        Display(state);
+        UpdateVersions(versions, state.Version);
+    }
+
+    private void SetControls()
+    {
+        var active = _worker?.Version != null;
+        StartWorker.IsEnabled = _worker == null;
+        StopWorker.IsEnabled = _worker != null;
+        PauseWorker.IsEnabled = BackToLegacy.IsEnabled = active;
+        PauseWorker.Content = _worker?.Paused == true ? "继续" : "暂停";
+        CheckWorker.IsEnabled = active && !_worker!.Paused;
+        EnableVersion.IsEnabled = _worker != null && Selected != null && Selected.Id != _worker.Version;
+        ViewVersion.IsEnabled = ExportVersion.IsEnabled = Selected != null;
+    }
+
+    private void Display(WorkerStatus? state)
+    {
+        var previous = _worker;
+        _worker = state;
+        WorkerBadge.Text = state?.Mode ?? "未连接";
+        WorkerTitle.Text = state switch
+        {
+            null => "后台未连接",
+            { Version: null } => "后台已就绪",
+            _ => (state.Paused ? "已暂停" : "观察中") + "    ·    " + EditionName(state.Version)
+        };
+        WorkerMetrics.Text = state?.Version == null
+            ? "启用归档版本后，实时监听和定时检查将按规则自动运行。"
+            : $"共 {state.Rules} 条   ·   实时 {state.Monitored}   ·   定时 {state.Scheduled}   ·   " +
+              $"手动 {state.Manual}   ·   已检查 {state.Checks} 次\n" +
+              $"监听 {state.Watchers} 个键   ·   定期补查 {state.Fallback} 项";
+        WorkerNotice.Text = state?.Notice;
+        WorkerNotice.Visibility = string.IsNullOrEmpty(state?.Notice) ? Visibility.Collapsed : Visibility.Visible;
+        if (previous?.Revision != state?.Revision || previous?.Checks != state?.Checks)
+            Events.ItemsSource = state?.Recent;
+        NoEvents.Visibility = state?.Recent.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        SetControls();
+    }
+
+    private static async Task<WorkerStatus> Send(WorkerRequest request)
+    {
+        var reply = await WorkerHost.SendAsync(WindowsEnvironment.PipeName, request).ConfigureAwait(false);
+        if (reply.Error != null) throw new InvalidOperationException(reply.Error);
+        return reply.Status ?? throw new InvalidDataException("后台响应缺少状态。");
+    }
+
+    private async Task PollAsync()
+    {
+        if (_polling || _closed) return;
+        _polling = true;
+        var epoch = _epoch;
+        try
+        {
+            var status = await Send(new(WorkerAction.Status));
+            if (epoch == _epoch && !_busy && !_closed) Display(status);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_closed && epoch == _epoch && !_busy) Display(null);
+        }
+        finally { _polling = false; }
+    }
+
+    private async void RefreshWorker(object sender, RoutedEventArgs args)
+    {
+        try
+        {
+            var editions = await Task.Run(_archive.Versions);
+            if (!_busy && !_closed) UpdateVersions(editions, Selected?.Id ?? _worker?.Version);
+        }
+        catch (Exception ex) { Status.Text = "无法列出归档版本   ·   " + ex.Message; }
+        await PollAsync();
+    }
+
+    private async void ArchiveVersion(object sender, RoutedEventArgs args)
+    {
+        var picker = new OpenFolderDialog { Title = "选择 2.x 的完整离线数据目录" };
+        if (picker.ShowDialog(this) != true ||
+            !Confirm("将归档这个目录内的所有文件（含日志、设置及基线），以明文保存在本机。请只选择 2.x 的离线副本。\n\n" +
+                     picker.FolderName + "\n\n归档目录\n" + WindowsEnvironment.Root)) return;
+        var path = picker.FolderName;
+        await RunAsync("正在复制并校验原始文件…", () => (_archive.Capture(path), _archive.Versions()), result =>
+        {
+            UpdateVersions(result.Item2, result.Item1);
+            Status.Text = "归档已校验。可先预览，再决定是否启用。";
+        });
+    }
+
+    private async void OnViewVersion(object sender, RoutedEventArgs args)
+    {
+        if (Selected is { } edition)
+            await RunAsync("正在核对版本…", () => Preview.Analyze(_archive.Load(edition.Id)), ShowReport);
+    }
+
+    private async void OnExportVersion(object sender, RoutedEventArgs args)
+    {
+        if (Selected is not { } edition) return;
+        var picker = new OpenFolderDialog { Title = "选择导出位置，将在其中新建独立的 2.x 副本目录" };
+        if (picker.ShowDialog(this) != true) return;
+        var path = Path.Combine(picker.FolderName, "EverDefault-2x-" + edition.Id[..14] + "-" + edition.Id[22..30]);
+        if (!Confirm("导出该版本全部原始文件，包括日志和基线？请妥善保管导出目录。\n\n" + path)) return;
+        await RunAsync("正在核对并导出…", () =>
+        {
+            _archive.Export(edition.Id, path);
+            return "已导出并核对原始副本   ·   " + path;
+        }, text => Status.Text = text);
+    }
+
+    private async void CommandWorker(object sender, RoutedEventArgs args)
+    {
+        if (_worker == null) return;
+        var action = sender == EnableVersion ? WorkerAction.Activate :
+            sender == CheckWorker ? WorkerAction.Check :
+            sender == PauseWorker ? (_worker.Paused ? WorkerAction.Resume : WorkerAction.Pause) :
+            sender == StopWorker ? WorkerAction.Stop : WorkerAction.ReturnToLegacy;
+        var version = action == WorkerAction.Activate ? Selected?.Id : null;
+        if (action == WorkerAction.Activate &&
+            !Confirm($"启用 {Selected?.Label}？\n\n后台将只读检查当前用户及本机的匹配目标，并保存检查进度与最近记录。不会修改系统设置。")) return;
+        if (action == WorkerAction.ReturnToLegacy &&
+            !Confirm("停止 Next 观察并保留归档？完成后可重新启动 2.x。不会自动启动或改写原版。")) return;
+
+        var request = new WorkerRequest(action, _worker.Revision, version);
+        _epoch++;
+        await RunAsync("正在等待后台确认…", () => Send(request).GetAwaiter().GetResult(), response =>
+        {
+            Display(action == WorkerAction.Stop ? null : response);
+            Status.Text = response.Notice ?? (action == WorkerAction.Check ? "已排队，检查结果会自动刷新。" : "后台已确认。");
+        });
+        if (action != WorkerAction.Stop) await PollAsync();
+    }
+
+    private async void LaunchWorker(object sender, RoutedEventArgs args)
+    {
+        if (!Confirm("启动当前用户的独立后台进程？\n\n关闭窗口后仍会运行。如有上次意外中断的观察版本，将尝试恢复。可在此页停止。")) return;
+        _attempts = 0;
+        await StartBackgroundAsync();
+    }
+
+    private async Task StartBackgroundAsync()
+    {
+        _epoch++;
+        await RunAsync("正在启动观察进程…", () =>
+        {
+            var app = Path.Combine(AppContext.BaseDirectory, "EverDefault.Next.exe");
+            var child = Process.Start(new ProcessStartInfo(app, "--worker")
+            {
+                UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
+            }) ?? throw new IOException("无法启动后台。");
+            try
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    try { return (child, state: Send(new(WorkerAction.Status)).GetAwaiter().GetResult()); }
+                    catch (Exception ex) when (ex is TimeoutException or IOException or OperationCanceledException)
+                    {
+                        if (child.HasExited) break;
+                        Thread.Sleep(100);
+                    }
+                }
+                throw new IOException("后台启动超时。可稍后刷新查看连接状态。");
+            }
+            catch { child.Dispose(); throw; }
+        }, result =>
+        {
+            _child?.Dispose();
+            _child = result.child;
+            Display(result.state);
+            Status.Text = "后台已连接。";
+            _child.Exited += OnWorkerExit;
+            _child.EnableRaisingEvents = true;
+        });
+    }
+
+    private void OnWorkerExit(object? sender, EventArgs args)
+    {
+        Dispatcher.BeginInvoke(async () =>
+        {
+            if (_closed || _child == null || sender != _child) return;
+            var failed = _child.ExitCode != 0;
+            _child.Dispose();
+            _child = null;
+            if (!failed) { Display(null); return; }
+            await PollAsync();
+            if (_closed || _worker != null || _attempts >= 3) return;
+            Status.Text = "后台意外退出，正在尝试恢复…";
+            await Task.Delay(TimeSpan.FromSeconds(1 << _attempts++));
+            if (!_closed && !_busy && _worker == null && _child == null)
+                await StartBackgroundAsync();
+        });
+    }
+}

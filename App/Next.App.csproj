@@ -3,6 +3,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>WinExe</OutputType>
     <AssemblyName>EverDefault.Next</AssemblyName>
+    <StartupObject>EverDefault.Next.Desktop.EntryPoint</StartupObject>
     <RootNamespace>EverDefault.Next.Desktop</RootNamespace>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets/logo.ico</ApplicationIcon>
@@ -10,10 +11,12 @@
   <ItemGroup>
     <ProjectReference Include="../Core/Next.Core.csproj" />
     <ProjectReference Include="../Storage/Next.Storage.csproj" />
+    <ProjectReference Include="../Runtime/Next.Runtime.csproj" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
     <Resource Include="Assets/logo.ico" />
     <Resource Include="Assets/logo.png" />
     <Content Include="../LICENSE;../NOTICE.md;../README.md" Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../licenses/*.txt" Link="licenses/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="../docs/preview.png" Link="docs/preview.png" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../docs/*.png" Link="docs/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SetupRuntime();
         DatabaseLocation.Text = _store.DatabasePath;
         HomeTab.IsChecked = true;
     }
@@ -25,6 +26,13 @@ public partial class MainWindow : Window
         HomePage.Visibility = sender == HomeTab ? Visibility.Visible : Visibility.Collapsed;
         ResultsPage.Visibility = sender == ResultsTab ? Visibility.Visible : Visibility.Collapsed;
         StoragePage.Visibility = sender == StorageTab ? Visibility.Visible : Visibility.Collapsed;
+        RuntimePage.Visibility = sender == RuntimeTab ? Visibility.Visible : Visibility.Collapsed;
+        if (sender == RuntimeTab)
+        {
+            Status.Text = "仅观察，不会执行原规则的写入或删除操作。";
+            if (IsLoaded) RefreshWorker(sender, e);
+        }
+        else if (sender == HomeTab && _report == null) Status.Text = "尚未打开备份";
     }
 
     private void OnOpenFile(object sender, RoutedEventArgs e)
