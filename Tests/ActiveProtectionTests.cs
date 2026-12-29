@@ -153,6 +153,8 @@ public sealed class ActiveProtectionTests : IDisposable
         Change(worker, 100);
         Assert.Equal(Desired, _env.Data[A]);
         Assert.Equal(2, _env.Writes);
+        Assert.Equal(3L, worker.Status().AlertSequence); // Initial mismatch, then two repairs.
+        Assert.True(worker.Status().LastAlert?.Repaired);
         Assert.Equal(Old, Assert.Single(new RepairJournal(Root).Pending()).Before);
         Assert.Empty(Applied(worker, WorkerAction.Disarm, copy, 500).Armed);
         Assert.Equal(0, Applied(worker, WorkerAction.Undo, copy, 600).Pending);
@@ -225,6 +227,66 @@ public sealed class ActiveProtectionTests : IDisposable
         Assert.Empty(restart.Status().Protection!.Armed);
         restart.Tick(At(1000));
         Assert.Equal(0, _env.Attempts);
+    }
+
+    [Fact]
+    public void InvalidPauseOrUndoCannotCancelAnotherRulesGrant()
+    {
+        var copy = Capture();
+        using var worker = Open();
+        Applied(worker, WorkerAction.Activate, copy);
+        Applied(worker, WorkerAction.Protect, copy);
+        var current = worker.Status();
+        var wrong = copy with { Version = "other" };
+        Assert.NotNull(Send(worker, WorkerAction.PauseHour, wrong).Error);
+        Assert.NotNull(Send(worker, WorkerAction.Undo, wrong).Error);
+        Assert.NotNull(Send(worker, WorkerAction.KeepChanges, wrong).Error);
+        Assert.NotNull(worker.Execute(new(WorkerAction.PauseRule, current.Revision,
+            copy.Version, RuleId: Guid.NewGuid()), At(10)).Error);
+        Assert.Equal(current.Revision, worker.Status().Revision);
+        Assert.Equal(copy.Id, Assert.Single(worker.Status().Protection!.Armed));
+        Assert.Single(new RepairJournal(Root).Pending());
+    }
+
+    [Theory]
+    [InlineData(WorkerAction.Pause)]
+    [InlineData(WorkerAction.PauseHour)]
+    [InlineData(WorkerAction.PauseRule)]
+    public void PauseFailsClosedWhenTheArchiveIsUnreadable(WorkerAction action)
+    {
+        var copy = Capture();
+        using var worker = Open();
+        Applied(worker, WorkerAction.Activate, copy);
+        Applied(worker, WorkerAction.Protect, copy);
+        var current = worker.Status();
+        File.WriteAllText(Path.Combine(Root, "versions", copy.Version, "data", "rules.json"), "[]");
+        var failed = worker.Execute(new(action, current.Revision, copy.Version,
+            RuleId: action == WorkerAction.PauseRule ? copy.Id : default), At(10));
+        Assert.Contains("主动保护已关闭", failed.Error);
+        Assert.NotEqual(current.Revision, worker.Status().Revision);
+        Assert.Empty(worker.Status().Protection!.Armed);
+        Assert.Single(new RepairJournal(Root).Pending());
+        Change(worker, 100);
+        Assert.Equal(External, _env.Data[A]);
+        Assert.Equal(1, _env.Writes);
+    }
+
+    [Fact]
+    public void ReadOnlyRestartCannotUndoOrDiscardPendingChanges()
+    {
+        var copy = Capture();
+        using (var worker = Open())
+        {
+            Applied(worker, WorkerAction.Activate, copy);
+            Applied(worker, WorkerAction.RepairOnce, copy);
+        }
+        _env.Writable = false;
+        using var observer = Open(100);
+        Assert.NotNull(Send(observer, WorkerAction.KeepChanges, copy, 200).Error);
+        Assert.NotNull(Send(observer, WorkerAction.Undo, copy, 300).Error);
+        Assert.Single(new RepairJournal(Root).Pending());
+        Assert.Equal(Desired, _env.Data[A]);
+        Assert.Equal(1, _env.Writes);
     }
 
     [Fact]

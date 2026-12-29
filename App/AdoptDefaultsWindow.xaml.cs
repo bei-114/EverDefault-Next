@@ -1,0 +1,161 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using EverDefault.Core.Model;
+
+namespace EverDefault.Next.Desktop;
+
+public partial class AdoptDefaultsWindow : Window
+{
+    private sealed class Choice(DefaultAssociation item, bool selected, Action changed) : INotifyPropertyChanged
+    {
+        private bool _selected = selected;
+        public DefaultAssociation Item { get; } = item;
+        public string Description => $"{Item.Label}，{Item.AppName}，{Item.ProgId}";
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public bool Selected
+        {
+            get => _selected;
+            set
+            {
+                if (_selected == value) return;
+                _selected = value;
+                PropertyChanged?.Invoke(this, new(nameof(Selected)));
+                changed();
+            }
+        }
+    }
+
+    private sealed record ChoiceGroup(string Title, Choice[] Rows);
+
+    private Choice[] _items = [];
+    private Choice[] _visible = [];
+    private bool _busy;
+
+    public AdoptDefaultsWindow() => InitializeComponent();
+
+    public IReadOnlyList<DefaultAppRule> SelectedRules { get; private set; } = [];
+
+    private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        CatalogTheme.Apply(this);
+        Search.Focus();
+        await RefreshAsync();
+    }
+
+    private async void OnRefresh(object sender, RoutedEventArgs e) => await RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        RefreshButton.IsEnabled = Groups.IsEnabled = false;
+        var prior = _items.Where(c => c.Selected).ToDictionary(c => c.Item.Target, c => c.Item.ProgId);
+        Status.Text = "正在查询当前用户的默认应用…";
+        UpdateSelection();
+        try
+        {
+            var scan = await Task.Run(DefaultCatalog.ReadCurrent);
+            if (!IsLoaded) return;
+            _items = scan.Items.Select(item => new Choice(item,
+                prior.TryGetValue(item.Target, out var id) &&
+                string.Equals(id, item.ProgId, StringComparison.OrdinalIgnoreCase), UpdateSelection)).ToArray();
+            Status.Text = $"另有 {scan.Missing} 项未指定、{scan.Unavailable} 项无法读取。";
+            if (_items.Count(c => c.Selected) < prior.Count)
+                Status.Text += "已取消勾选发生变化或无法确认的关联。";
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or UnauthorizedAccessException
+            or PlatformNotSupportedException or TypeLoadException or DllNotFoundException)
+        {
+            _items = [];
+            Status.Text = "系统未能提供默认关联，请稍后刷新。";
+        }
+        finally
+        {
+            _busy = false;
+            RefreshButton.IsEnabled = Groups.IsEnabled = true;
+            Filter();
+        }
+    }
+
+    private void OnFilter(object sender, RoutedEventArgs e)
+    {
+        if (IsLoaded) Filter();
+    }
+
+    private void Filter()
+    {
+        _visible = _items.Where(c => c.Item.Matches(Search.Text)).ToArray();
+        var byApp = ByApp.IsChecked == true;
+        Groups.ItemsSource = _visible.GroupBy(c => byApp ? c.Item.AppName : c.Item.Category,
+                StringComparer.OrdinalIgnoreCase)
+            .Select(g => new ChoiceGroup($"{g.Key}  ·  {g.Count()} 项", g.ToArray())).ToArray();
+        Empty.Text = _items.Length == 0
+            ? "没有可添加的关联。可先在 Windows 设置中选择默认应用，然后刷新。"
+            : "没有匹配的应用或格式，请换一个关键词。";
+        Empty.Visibility = _visible.Length == 0 && !_busy ? Visibility.Visible : Visibility.Collapsed;
+        Scroll.ScrollToTop();
+        UpdateSelection();
+    }
+
+    private void UpdateSelection()
+    {
+        var count = _items.Count(c => c.Selected);
+        var hidden = count - _visible.Count(c => c.Selected);
+        Summary.Text = $"显示 {_visible.Length} / {_items.Length} 项，已选 {count} 项" +
+            (hidden > 0 ? $"（其中 {hidden} 项已被筛选隐藏）" : "");
+        Accept.IsEnabled = ClearButton.IsEnabled = !_busy && count > 0;
+        SelectButton.IsEnabled = !_busy && _visible.Any(c => !c.Selected);
+    }
+
+    private void OnSelectGroup(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: ChoiceGroup group })
+            foreach (var choice in group.Rows) choice.Selected = true;
+    }
+
+    private void OnSelectVisible(object sender, RoutedEventArgs e)
+    {
+        foreach (var choice in _visible) choice.Selected = true;
+    }
+
+    private void OnClear(object sender, RoutedEventArgs e)
+    {
+        foreach (var choice in _items) choice.Selected = false;
+    }
+
+    private void OnSettings(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true });
+            Status.Text = "在 Windows 中完成更改后，请点“刷新”重新读取关联。";
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or UnauthorizedAccessException)
+        {
+            Status.Text = "请手动打开 Windows 设置 → 应用 → 默认应用，完成后刷新。";
+        }
+    }
+
+    private void OnAccept(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        SelectedRules = DefaultCatalog.CreateRules(_items.Where(c => c.Selected).Select(c => c.Item));
+        if (SelectedRules.Count > 0)
+            DialogResult = true;
+    }
+
+    private void OnClose(object sender, RoutedEventArgs e) => Close();
+}
+
+internal static class CatalogTheme
+{
+    public static void Apply(Window dialog)
+    {
+        var theme = dialog.Owner?.Resources.MergedDictionaries.FirstOrDefault()?.Source;
+        if (theme?.OriginalString.EndsWith("/Themes/Dark.xaml", StringComparison.OrdinalIgnoreCase) == true)
+            dialog.Resources.MergedDictionaries[0] = new ResourceDictionary { Source = theme };
+    }
+}

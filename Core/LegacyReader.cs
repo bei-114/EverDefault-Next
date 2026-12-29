@@ -78,6 +78,13 @@ public static class LegacyReader
         {
             throw new InvalidDataException("2.x JSON 内容不完整、字段重复或字段类型不匹配。", ex);
         }
+        // Fields ending in Utc in 2.x may be offset ISO timestamps. System.Text.Json
+        // converts these to Local, while the scheduler compares UTC ticks.
+        static DateTime Utc(DateTime t) => t.Kind == DateTimeKind.Local
+            ? t.ToUniversalTime() : DateTime.SpecifyKind(t, DateTimeKind.Utc);
+        if (settings?.PauseUntilUtc is DateTime global) settings.PauseUntilUtc = Utc(global);
+        foreach (var rule in rules)
+            if (rule.PausedUntilUtc is DateTime until) rule.PausedUntilUtc = Utc(until);
         return new PreviewData(name.Length == 0 ? "离线副本" : name,
             rules.AsReadOnly(), baselines.AsReadOnly(), settings, warnings.AsReadOnly());
     }

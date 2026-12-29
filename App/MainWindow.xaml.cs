@@ -13,10 +13,15 @@ public partial class MainWindow : Window
     private bool _dark;
     private bool _busy;
 
-    public MainWindow()
+    public MainWindow() : this(NextPreferences.Load()) { }
+
+    public MainWindow(NextPreferences preferences)
     {
         InitializeComponent();
         SetupRuntime();
+        _preferences = preferences;
+        Loaded += (_, _) => ApplyPreferences(_preferences);
+        Closed += (_, _) => _tray?.Dispose();
         DatabaseLocation.Text = _store.DatabasePath;
         HomeTab.IsChecked = true;
     }
@@ -32,7 +37,7 @@ public partial class MainWindow : Window
             Status.Text = "归档与启用版本不会授予写入权限。";
             if (IsLoaded) RefreshWorker(sender, e);
         }
-        else if (sender == HomeTab && _report == null) Status.Text = "尚未打开备份";
+        else if (sender == HomeTab && _report == null) Status.Text = "选择新建或打开已有规则库";
     }
 
     private void OnOpenFile(object sender, RoutedEventArgs e)
@@ -64,6 +69,8 @@ public partial class MainWindow : Window
     public void ShowReport(ReviewReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
+        _editionVersion = null;
+        UseLibrary.Content = "保存为版本";
         _protectionVersion = null;
         _report = null;
         Search.Clear();
@@ -75,11 +82,7 @@ public partial class MainWindow : Window
         Warnings.Header = $"检查提示（{data.Warnings.Count}）";
         WarningText.Text = string.Join(Environment.NewLine, data.Warnings);
 
-        AllFilter.Content = report.Rows.Count.ToString();
-        AttentionFilter.Content = report.Rows.Count(NeedsAttention).ToString();
-        ReadyFilter.Content = report.Rows.Count(row => row.State == ReviewState.Ready).ToString();
-        OffFilter.Content = report.Rows.Count(IsInactive).ToString();
-        _report = report;
+        SetRows(report);
         ResultsTab.IsEnabled = Dismiss.IsEnabled = true;
         ResultsTab.IsChecked = true;
         RefreshList();
@@ -89,6 +92,15 @@ public partial class MainWindow : Window
 
     private static bool NeedsAttention(RulePreview row) =>
         row.State is ReviewState.Blocked or ReviewState.Conflict or ReviewState.Review;
+
+    private void SetRows(ReviewReport report)
+    {
+        AllFilter.Content = report.Rows.Count.ToString();
+        AttentionFilter.Content = report.Rows.Count(NeedsAttention).ToString();
+        ReadyFilter.Content = report.Rows.Count(row => row.State == ReviewState.Ready).ToString();
+        OffFilter.Content = report.Rows.Count(IsInactive).ToString();
+        _report = report;
+    }
 
     private static bool IsInactive(RulePreview row) =>
         row.State is ReviewState.Disabled or ReviewState.Paused;
@@ -149,6 +161,7 @@ public partial class MainWindow : Window
 
     private void ShowDetails(RulePreview? row)
     {
+        SetItemControls(row);
         ShowProtectionDetail(row);
         Detail.DataContext = row;
         Detail.Visibility = row == null ? Visibility.Collapsed : Visibility.Visible;
@@ -208,6 +221,7 @@ public partial class MainWindow : Window
 
     private void OnDismiss(object sender, RoutedEventArgs e)
     {
+        _editionVersion = null;
         _protectionVersion = null;
         _report = null;
         Rules.ItemsSource = null;
@@ -286,6 +300,11 @@ public partial class MainWindow : Window
             e.Cancel = true;
             Status.Text = "请等待当前操作完成后再关闭窗口。";
         }
+        else if (!_exit && _preferences.CloseToTray && _tray != null)
+        {
+            e.Cancel = true;
+            Hide();
+        }
     }
 
     private void OnPreviewKey(object sender, KeyEventArgs e)
@@ -294,6 +313,8 @@ public partial class MainWindow : Window
             return;
         switch (e.Key)
         {
+            case Key.K: OnCommands(sender, e); break;
+            case Key.N: OnAdd(sender, e); break;
             case Key.O: OnOpenFile(this, e); break;
             case Key.S when _report != null: OnSave(this, e); break;
             case Key.E when _report != null: OnExport(this, e); break;
@@ -309,7 +330,16 @@ public partial class MainWindow : Window
 
     private void OnTheme(object sender, RoutedEventArgs e)
     {
-        _dark = !_dark;
+        SetTheme(!_dark);
+        _preferences = _preferences with { DarkMode = _dark };
+        if (!IsLoaded) return;
+        try { _preferences.Save(); }
+        catch (Exception ex) { Status.Text = "本次主题已切换，无法保存设置   ·   " + ex.Message; }
+    }
+
+    private void SetTheme(bool dark)
+    {
+        _dark = dark;
         var name = _dark ? "Dark" : "Light";
         Resources.MergedDictionaries[0] = new ResourceDictionary
         {

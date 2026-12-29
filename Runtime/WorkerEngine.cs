@@ -9,6 +9,8 @@ public sealed class WorkerEngine : IDisposable
     private readonly string _mode;
     private readonly FileStream _lease;
     private readonly ActiveProtection _protection;
+    private readonly ActivityLog _activity;
+    private PauseOverrides? _overrides;
     private ObservationSession? _active;
     private string? _notice;
     private Guid _revision = Guid.NewGuid();
@@ -22,6 +24,7 @@ public sealed class WorkerEngine : IDisposable
         _mode = mode;
         _versions = new HandoverStore(root);
         _journal = new RuntimeJournal(root);
+        _activity = new ActivityLog(root);
         _protection = new ActiveProtection(root, environment.Values, LegacyRunning);
         Directory.CreateDirectory(root);
         _lease = File.Open(Path.Combine(root, "worker.lock"), FileMode.OpenOrCreate,
@@ -35,7 +38,7 @@ public sealed class WorkerEngine : IDisposable
                     Release("检测到 2.x 后台或无法确认其状态，Next 未启动观察。");
                     return;
                 }
-                Activate(version, state.Paused, now);
+                Activate(version, state.Paused, now, state.Overrides);
             }
         }
         catch (Exception e) when (e is not OutOfMemoryException)
@@ -50,20 +53,33 @@ public sealed class WorkerEngine : IDisposable
         catch (Exception e) when (e is not OutOfMemoryException) { return true; }
     }
 
-    private void Activate(string version, bool paused, DateTime now)
+    private void Activate(string version, bool paused, DateTime now, PauseOverrides? overrides = null)
     {
         if (LegacyRunning()) throw new InvalidOperationException("请先退出 2.x 后台并确认已停止。");
         var data = _versions.Load(version);
         if (data.Settings?.MonitoringEnabled != true)
-            throw new InvalidOperationException("该备份未启用全局保护，请在 2.x 核对后重新备份。");
+            throw new InvalidOperationException("该版本已关闭观察。请在规则库中开启观察并启用新版本。");
+        // Apply the session overlay to a freshly verified copy. A past time
+        // explicitly cancels an imported deadline without altering the archive.
+        if (overrides != null)
+        {
+            if (overrides.Global is { } until) data.Settings.PauseUntilUtc = until;
+            var targets = data.Rules.ToDictionary(r => r.Id);
+            foreach (var (id, deadline) in overrides.Rules)
+            {
+                if (!targets.TryGetValue(id, out var rule))
+                    throw new InvalidOperationException("暂停的规则不在当前版本中。");
+                rule.PausedUntilUtc = deadline;
+            }
+        }
         _active?.Flush(_journal);
         var progress = _journal.ReadProgress(version);
-        var candidate = new ObservationSession(version, data, progress, _environment, paused, now, _protection);
+        var candidate = new ObservationSession(version, data, progress, _environment, paused, now, _protection, _activity, _active);
         try
         {
             candidate.Flush(_journal);
             if (LegacyRunning()) throw new InvalidOperationException("切换期间检测到 2.x 后台，切换已取消。");
-            _journal.Select(version, paused);
+            _journal.Select(version, paused, overrides);
         }
         catch
         {
@@ -74,6 +90,7 @@ public sealed class WorkerEngine : IDisposable
         var previous = _active;
         _protection.Disarm();
         _active = candidate;
+        _overrides = overrides;
         previous?.Dispose();
         _revision = Guid.NewGuid();
         _checkLegacy = now.AddSeconds(1);
@@ -105,14 +122,43 @@ public sealed class WorkerEngine : IDisposable
         }
     }
 
+    private void ChangePause(WorkerRequest request, DateTime now)
+    {
+        var session = _active ?? throw new InvalidOperationException("请先启用一个版本。");
+        bool single = request.Action is WorkerAction.PauseRule or WorkerAction.ResumeRule;
+        if ((single || request.Version != null) && request.Version != session.Version)
+            throw new InvalidOperationException("暂停版本与当前运行版本不一致。");
+        if (single && (request.RuleId == Guid.Empty || !session.ContainsRule(request.RuleId)))
+            throw new InvalidOperationException("请重新打开活动版本并选择规则。");
+
+        // Once the request is validated, a damaged archive or a full disk must
+        // never leave an old write grant alive after the user asks to pause.
+        _protection.Disarm();
+        _revision = Guid.NewGuid();
+        try
+        {
+            var until = request.Action is WorkerAction.PauseHour or WorkerAction.PauseRule
+                ? now.AddHours(1) : DateTime.UnixEpoch;
+            var rules = new Dictionary<Guid, DateTime>(_overrides?.Rules ?? []);
+            if (single) rules[request.RuleId] = until;
+            Activate(session.Version, single ? session.UserPaused : request.Action == WorkerAction.Pause, now,
+                new PauseOverrides(single ? _overrides?.Global : until, rules));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            throw new InvalidOperationException("无法更新暂停状态。主动保护已关闭，请检查版本、目录权限和后台状态。", ex);
+        }
+    }
+
     public WorkerReply Execute(WorkerRequest request, DateTime now)
     {
         if (request.Protocol != 3 || !Enum.IsDefined(request.Action))
             return new(null, "协议版本或命令不兼容。");
-        if (request.Action != WorkerAction.Status && request.Revision != _revision)
-            return new(Status(), "运行状态已变化，请刷新后重试。");
         try
         {
+            Advance(now);
+            if (request.Action != WorkerAction.Status && request.Revision != _revision)
+                return new(Status(), "运行状态已变化，请刷新后重试。");
             switch (request.Action)
             {
                 case WorkerAction.Status: break;
@@ -129,6 +175,8 @@ public sealed class WorkerEngine : IDisposable
                     break;
                 case WorkerAction.Undo:
                 case WorkerAction.KeepChanges:
+                    if (request.Version == null || request.Version != _protection.Status.JournalVersion)
+                        throw new InvalidOperationException("撤销记录版本不一致，请刷新后重试。");
                     _revision = Guid.NewGuid();
                     _protection.Resolve(request.Version, request.Action == WorkerAction.Undo);
                     break;
@@ -138,11 +186,14 @@ public sealed class WorkerEngine : IDisposable
                     break;
                 case WorkerAction.Resume:
                 case WorkerAction.Pause:
-                    if (_active == null) throw new InvalidOperationException("请先启用一个版本。");
-                    Activate(_active.Version, request.Action == WorkerAction.Pause, now);
+                case WorkerAction.PauseHour:
+                case WorkerAction.PauseRule:
+                case WorkerAction.ResumeRule:
+                    ChangePause(request, now);
                     break;
                 case WorkerAction.Check:
-                    if (_active == null || _legacyBlocked || LegacyRunning())
+                    if (_active == null || _legacyBlocked ||
+                        (request.Version != null && request.Version != _active.Version) || LegacyRunning())
                         throw new InvalidOperationException("没有可以独占观察的活动版本。");
                     _active.RequestCheck(now);
                     break;
@@ -163,7 +214,7 @@ public sealed class WorkerEngine : IDisposable
         }
     }
 
-    public void Tick(DateTime now)
+    private void Advance(DateTime now)
     {
         if (_active == null || _legacyBlocked) return;
         if (now >= _checkLegacy)
@@ -175,6 +226,13 @@ public sealed class WorkerEngine : IDisposable
                 return;
             }
         }
+        if (_active.Advance(now)) _revision = Guid.NewGuid();
+    }
+
+    public void Tick(DateTime now)
+    {
+        Advance(now);
+        if (_active == null || _legacyBlocked) return;
         var before = _protection.Status;
         _active.Tick(now);
         var after = _protection.Status;

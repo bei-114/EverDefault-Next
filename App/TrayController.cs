@@ -1,0 +1,58 @@
+using System.Drawing;
+using System.Windows;
+using Forms = System.Windows.Forms;
+
+namespace EverDefault.Next.Desktop;
+
+/// <summary>由主窗口在用户开启托盘或通知后创建。所有操作均在 UI 线程进行。</summary>
+public sealed class TrayController : IDisposable
+{
+    private readonly Forms.NotifyIcon _tray = new();
+    private readonly Forms.ContextMenuStrip _menu = new();
+    private readonly Icon _icon;
+    private bool _disposed;
+
+    public TrayController(Action show, Action exit)
+    {
+        using var stream = Application.GetResourceStream(
+            new Uri("/EverDefault.Next;component/Assets/logo.ico", UriKind.Relative)).Stream;
+        using var original = new Icon(stream, Forms.SystemInformation.SmallIconSize);
+        _icon = (Icon)original.Clone();
+        try
+        {
+            _menu.Items.Add("打开 EverDefault Next", null, (_, _) => show());
+            _menu.Items.Add(new Forms.ToolStripSeparator());
+            _menu.Items.Add("退出桌面端", null, (_, _) => exit());
+            _tray.Icon = _icon;
+            _tray.Text = "EverDefault Next";
+            _tray.ContextMenuStrip = _menu;
+            _tray.MouseClick += (_, args) =>
+            {
+                if (args.Button == Forms.MouseButtons.Left) show();
+            };
+            _tray.BalloonTipClicked += (_, _) => show();
+            _tray.Visible = true;
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    public void Notify(string title, string message)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(message)) return;
+        _tray.ShowBalloonTip(5000, title, message, Forms.ToolTipIcon.Info);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _tray.Visible = false;
+        _tray.Dispose();
+        _menu.Dispose();
+        _icon.Dispose();
+    }
+}

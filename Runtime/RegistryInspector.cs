@@ -48,6 +48,8 @@ public static class RegistryInspector
                     if (key != null) present++;
                 }
 
+                if (ns.Action == RuleAction.LogOnly)
+                    return new(true, present == targets.Count, $"指定入口仍存在于 {present} / {targets.Count} 个位置。");
                 if (ns.Action != RuleAction.Delete)
                     return new(true, null, $"检测到 {present} 个指定入口，请复核操作。");
                 return new(true, present == 0, present == 0

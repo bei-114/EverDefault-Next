@@ -9,6 +9,7 @@
     <ApplicationIcon>Assets/logo.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <ProjectReference Include="../Core/Next.Core.csproj" />
     <ProjectReference Include="../Storage/Next.Storage.csproj" />
     <ProjectReference Include="../Runtime/Next.Runtime.csproj" />
@@ -18,5 +19,6 @@
     <Content Include="../LICENSE;../NOTICE.md;../README.md" Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../licenses/*.txt" Link="licenses/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../docs/*.png" Link="docs/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../docs/*.md" Link="docs/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

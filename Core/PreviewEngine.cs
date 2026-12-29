@@ -4,12 +4,15 @@ using EverDefault.Registry.Access;
 
 namespace EverDefault.Next;
 
+public sealed record PauseView(bool Paused, DateTime? UntilUtc, IReadOnlyDictionary<Guid, DateTime> Rules);
+
 /// <summary>只检查输入文件中可确认的配置。不会读取系统当前值、执行匹配表达式或运行规则。</summary>
 public static class PreviewEngine
 {
     private sealed record Detail(string Module, string Target, string Action, ReviewState State, string Reason);
 
-    public static IReadOnlyList<RulePreview> Analyze(PreviewData data, DateTime nowUtc, OsFamily os)
+    public static IReadOnlyList<RulePreview> Analyze(PreviewData data, DateTime nowUtc, OsFamily os,
+        PauseView? live = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         var settings = data.Settings;
@@ -51,7 +54,7 @@ public static class PreviewEngine
                 RuleMode.Manual => "手动",
                 _ => "未知模式"
             };
-            var (state, reason) = Evaluate(rule, detail, duplicates.Contains(rule.Id), settings, nowUtc, os);
+            var (state, reason) = Evaluate(rule, detail, duplicates.Contains(rule.Id), settings, nowUtc, os, live);
             results[i] = new(rule.Id, name, detail.Module, detail.Target, $"{mode} · {detail.Action}", state, reason);
         }
         conflicts.Apply(results);
@@ -59,7 +62,7 @@ public static class PreviewEngine
     }
 
     private static (ReviewState, string) Evaluate(RuleBase rule, Detail detail, bool duplicate,
-        AppSettings? settings, DateTime nowUtc, OsFamily os)
+        AppSettings? settings, DateTime nowUtc, OsFamily os, PauseView? live)
     {
         if (rule.Id == Guid.Empty || duplicate)
             return (ReviewState.Blocked, "规则编号缺失或重复，无法唯一对应规则和基线。");
@@ -74,6 +77,15 @@ public static class PreviewEngine
         if (detail.State == ReviewState.Blocked)
             return (detail.State, detail.Reason);
 
+        if (live != null)
+        {
+            if (live.Paused)
+                return (ReviewState.Paused, live.UntilUtc is { } deadline
+                    ? $"全局观察暂停至 {deadline.ToLocalTime():MM-dd HH:mm:ss}。" : "全局观察已暂停。");
+            if (live.Rules.TryGetValue(rule.Id, out var end))
+                return (ReviewState.Paused, $"本条规则暂停至 {end.ToLocalTime():MM-dd HH:mm:ss}。");
+            return (detail.State, detail.Reason);
+        }
         var global = settings?.PauseUntilUtc ?? DateTime.MinValue;
         var local = rule.PausedUntilUtc ?? DateTime.MinValue;
         var until = global > local ? global : local;
@@ -137,6 +149,8 @@ public static class PreviewEngine
         var targets = Summary(examples, count);
         if (count == 0 || missing)
             return new(module, targets, action, ReviewState.Blocked, "请为每个扩展名或协议指定应用标识。");
+        if (rule.Action == RuleAction.LogOnly)
+            return new(module, targets, "观察默认应用变化", ReviewState.Ready, "只对比当前关联。需要调整时请前往 Windows 默认应用设置。");
         if (rule.Action != RuleAction.Restore)
             return new(module, targets, "核对默认应用操作", ReviewState.Review, "操作与默认应用的恢复用途不一致，请人工核对。");
         return new(module, targets, action, ReviewState.Ready, "文件中已指定关联目标，未检查应用是否安装或当前关联。");
@@ -151,6 +165,9 @@ public static class PreviewEngine
             !Enum.IsDefined(rule.DeleteScope) || rule.PathPatterns?.Any(p => Canonical(p) == null) == true ||
             (rule.MatchType == NameSpaceMatchType.Guid && !Guid.TryParse(rule.MatchPattern, out _)))
             return new(module, target, scope, ReviewState.Blocked, "请检查匹配条件、路径和删除范围。");
+        if (rule.Action == RuleAction.LogOnly)
+            return new(module, target, "观察入口", rule.MatchType == NameSpaceMatchType.Guid ? ReviewState.Ready : ReviewState.Review,
+                "只核对资源管理器入口。运行时仅支持明确的 GUID。");
         return new(module, target, scope, ReviewState.Review, "可能移除系统入口，请先核对匹配范围和备份。本次未扫描资源管理器。");
     }
 

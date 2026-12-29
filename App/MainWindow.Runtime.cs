@@ -35,10 +35,11 @@ public partial class MainWindow
     {
         _refresh.Tick += async (_, _) =>
         {
+            ShowPause();
             if (!_busy && (RuntimeTab.IsChecked == true || _protectionVersion != null ||
-                _worker?.Protection?.Armed.Length > 0)) await PollAsync();
+                _worker != null || _preferences.Notifications)) await PollAsync();
         };
-        Loaded += (_, _) => _refresh.Start();
+        Loaded += (_, _) => { _refresh.Start(); RefreshWorker(this, new RoutedEventArgs()); };
         Closed += (_, _) =>
         {
             _closed = true;
@@ -71,6 +72,7 @@ public partial class MainWindow
         PauseWorker.IsEnabled = BackToLegacy.IsEnabled = active;
         PauseWorker.Content = _worker?.Paused == true ? "继续" : "暂停";
         CheckWorker.IsEnabled = active && !_worker!.Paused;
+        PauseHour.IsEnabled = CheckWorker.IsEnabled;
         EnableVersion.IsEnabled = _worker != null && Selected != null && Selected.Id != _worker.Version;
         ViewVersion.IsEnabled = ExportVersion.IsEnabled = Selected != null;
     }
@@ -79,6 +81,7 @@ public partial class MainWindow
     {
         var previous = _worker;
         _worker = state;
+        SyncVersion(previous, state);
         WorkerBadge.Text = state?.Mode ?? "未连接";
         WorkerTitle.Text = state switch
         {
@@ -98,6 +101,9 @@ public partial class MainWindow
             Events.ItemsSource = state?.Recent;
         NoEvents.Visibility = state?.Recent.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         UpdateProtection(state);
+        ShowPause();
+        SetItemControls(Rules.SelectedItem as RulePreview);
+        ShowOverview(previous, state);
         SetControls();
     }
 
@@ -153,7 +159,7 @@ public partial class MainWindow
     private async void OnViewVersion(object sender, RoutedEventArgs args)
     {
         if (Selected is { } edition)
-            await RunAsync("正在核对版本…", () => Preview.Analyze(_archive.Load(edition.Id)), ShowReport);
+            await OpenEdition(edition.Id);
     }
 
     private async void OnExportVersion(object sender, RoutedEventArgs args)
@@ -172,18 +178,30 @@ public partial class MainWindow
 
     private async void CommandWorker(object sender, RoutedEventArgs args)
     {
-        if (_worker == null) return;
+        if (_worker is not { } current || _busy) return;
         var action = sender == EnableVersion ? WorkerAction.Activate :
             sender == CheckWorker ? WorkerAction.Check :
-            sender == PauseWorker ? (_worker.Paused ? WorkerAction.Resume : WorkerAction.Pause) :
-            sender == StopWorker ? WorkerAction.Stop : WorkerAction.ReturnToLegacy;
+            sender == PauseHour ? WorkerAction.PauseHour :
+            sender == PauseWorker ? (current.Paused ? WorkerAction.Resume : WorkerAction.Pause) :
+            sender == StopWorker ? WorkerAction.Stop :
+            sender == BackToLegacy ? WorkerAction.ReturnToLegacy : WorkerAction.Status;
+        if (action == WorkerAction.Status) return;
         var version = action == WorkerAction.Activate ? Selected?.Id : null;
+        var label = Selected?.Label;
+        if (action is WorkerAction.Activate or WorkerAction.Pause or WorkerAction.PauseHour &&
+            !ConfirmDisarm()) return;
         if (action == WorkerAction.Activate &&
-            !Confirm($"启用 {Selected?.Label}？\n\n后台将只读检查当前用户及本机的匹配目标，并保存检查进度与最近记录。不会修改系统设置。")) return;
+            !Confirm($"启用 {label}？\n\n后台将只读检查当前用户及本机的匹配目标，并保存检查进度与最近记录。不会修改系统设置。")) return;
         if (action == WorkerAction.ReturnToLegacy &&
             !Confirm("停止 Next 观察并保留归档？完成后可重新启动 2.x。不会自动启动或改写原版。")) return;
 
-        var request = new WorkerRequest(action, _worker.Revision, version);
+        var request = new WorkerRequest(action, current.Revision, version);
+        await RunCommand(request);
+    }
+
+    private async Task RunCommand(WorkerRequest request)
+    {
+        var action = request.Action;
         _epoch++;
         await RunAsync("正在等待后台确认…", () => Send(request).GetAwaiter().GetResult(), response =>
         {

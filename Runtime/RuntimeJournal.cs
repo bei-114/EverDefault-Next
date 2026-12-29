@@ -3,7 +3,9 @@ using System.Text.Json.Serialization;
 
 namespace EverDefault.Next;
 
-internal sealed record Selection(int Schema, string? Version, bool Paused);
+internal sealed record PauseOverrides(DateTime? Global, Dictionary<Guid, DateTime> Rules);
+internal sealed record Selection(int Schema, string? Version, bool Paused,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PauseOverrides? Overrides = null);
 internal sealed record Progress(int Schema, string Version, Dictionary<Guid, DateTime> Due, long Checks, Observation[] Recent);
 
 // The selection is committed last. Its referenced tree is immutable and the
@@ -29,6 +31,10 @@ internal sealed class RuntimeJournal(string root)
     {
         var value = Read<Selection>(SelectionFile);
         if (value != null && value.Schema != 1) throw new InvalidDataException("未知运行配置版本。");
+        if (value?.Overrides is { } pauses && (pauses.Global is { Kind: not DateTimeKind.Utc } ||
+            pauses.Rules == null || pauses.Rules.Count > 10_000 ||
+            pauses.Rules.Values.Any(t => t.Kind != DateTimeKind.Utc)))
+            throw new InvalidDataException("暂停记录无效。");
         return value;
     }
 
@@ -43,7 +49,8 @@ internal sealed class RuntimeJournal(string root)
         return value;
     }
 
-    public void Select(string? version, bool paused) => Write(SelectionFile, new Selection(1, version, paused));
+    public void Select(string? version, bool paused, PauseOverrides? overrides = null) =>
+        Write(SelectionFile, new Selection(1, version, paused, overrides));
     public void Save(Progress state) => Write(ProgressFile(state.Version), state);
 
     private static T? Read<T>(string file) where T : class

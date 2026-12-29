@@ -46,9 +46,10 @@ public partial class MainWindow
     public void ShowActiveReport(string version, ReviewReport report)
     {
         ShowReport(report);
-        _protectionVersion = version;
-        Summary.Text = $"活动版本   ·   {EditionName(version)}   ·   {report.TargetSystem}";
+        _editionVersion = version;
+        SyncVersion(null, _worker);
         Status.Text = "选择一条规则查看可用操作。修复前将显示完整目标清单。";
+        SetItemControls(Rules.SelectedItem as RulePreview);
         ShowProtectionDetail(Rules.SelectedItem as RulePreview);
     }
 
@@ -74,7 +75,7 @@ public partial class MainWindow
             DefaultAppRule => "请在 Windows 设置中选择默认应用，返回后台页面后点击“立即检查”。",
             NameSpaceRule => "此版本只观察资源管理器入口，不删除系统项。",
             _ when _worker?.Version != _protectionVersion => "活动版本已变化，请从后台重新打开。",
-            _ when _worker.Paused || row.State is ReviewState.Paused or ReviewState.Conflict or
+            _ when _worker.Paused || ItemPaused(rule) || row.State is ReviewState.Conflict or
                 ReviewState.Blocked or ReviewState.Disabled => "请先处理暂停、停用或冲突状态，再重新检查。",
             _ when state is not { Available: true } => "当前后台无法写入，请检查权限和撤销记录。",
             _ when state.JournalVersion != null && state.JournalVersion != _protectionVersion =>

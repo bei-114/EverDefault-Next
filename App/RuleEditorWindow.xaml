@@ -1,0 +1,221 @@
+<Window x:Class="EverDefault.Next.Desktop.RuleEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="新建规则" Width="750" Height="770" MinWidth="610" MinHeight="460" ShowInTaskbar="False"
+        MaxHeight="{Binding Height, Source={x:Static SystemParameters.WorkArea}}"
+        WindowStartupLocation="CenterOwner" UseLayoutRounding="True" FontSize="13"
+        Icon="/EverDefault.Next;component/Assets/logo.ico" FontFamily="{DynamicResource AppFontFamily}"
+        Background="{DynamicResource WindowBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/EverDefault.Next;component/Themes/Light.xaml" />
+                <ResourceDictionary Source="/EverDefault.Next;component/PreviewStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="If" />
+            <Style TargetType="TextBox">
+                <Setter Property="Padding" Value="8,6" />
+                <Setter Property="Background" Value="{DynamicResource ControlBackgroundBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+                <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}" />
+                <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
+                <Style.Triggers>
+                    <Trigger Property="IsKeyboardFocused" Value="True">
+                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+            <Style x:Key="Rows" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                <Setter Property="AcceptsReturn" Value="True" />
+                <Setter Property="MinLines" Value="2" />
+                <Setter Property="MaxLines" Value="5" />
+                <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+            </Style>
+            <Style TargetType="RadioButton">
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                <Setter Property="Margin" Value="0,7,16,7" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="Preset" TargetType="Button" BasedOn="{StaticResource ActionButton}">
+                <Setter Property="MinHeight" Value="26" />
+                <Setter Property="Padding" Value="8,3" />
+                <Setter Property="Margin" Value="0,5,6,0" />
+                <Setter Property="FontSize" Value="12" />
+                <EventSetter Event="Click" Handler="OnPreset" />
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="24,18,24,12">
+            <CheckBox DockPanel.Dock="Right" Content="启用规则" VerticalAlignment="Center"
+                      Foreground="{DynamicResource TextPrimaryBrush}" IsChecked="{Binding Enabled}" />
+            <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Style="{StaticResource Heading}"
+                       Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}" />
+            <UniformGrid Columns="2" Width="212" HorizontalAlignment="Left" Margin="24,0,0,0">
+                <RadioButton x:Name="Basic" Content="基础配置" Style="{StaticResource NavItem}" />
+                <RadioButton x:Name="Advanced" Content="高级配置" Style="{StaticResource NavItem}" />
+            </UniformGrid>
+        </DockPanel>
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,1,0,0" Padding="24,14">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" MinWidth="96"
+                        Content="保存规则" Click="OnSave" />
+                <Button DockPanel.Dock="Right" Margin="10,0" MinWidth="78" Content="取消" IsCancel="True" />
+                <TextBlock x:Name="Feedback" Style="{StaticResource Hint}" VerticalAlignment="Center"
+                           AutomationProperties.LiveSetting="Polite" Text="保存到当前规则库，不会授权写入系统。" />
+            </DockPanel>
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="24,0,24,20">
+                <UniformGrid x:Name="ModuleTabs" Columns="3" Margin="0,0,0,10">
+                    <RadioButton x:Name="AppTab" Style="{StaticResource NavItem}" Content="默认应用" />
+                    <RadioButton x:Name="ValueTab" Style="{StaticResource NavItem}" Content="应用偏好 · 注册表" />
+                    <RadioButton x:Name="EntryTab" Style="{StaticResource NavItem}" Content="资源管理器入口" />
+                </UniformGrid>
+                <Border Style="{StaticResource CardPanel}">
+                    <StackPanel>
+                        <TextBlock Text="规则名称" Style="{StaticResource SectionHeader}" />
+                        <TextBox x:Name="RuleName" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="规则名称" />
+                        <DockPanel Margin="0,8,0,0">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                        Visibility="{Binding IsChecked, ElementName=Scheduled, Converter={StaticResource If}}">
+                                <TextBlock Text="每" VerticalAlignment="Center" />
+                                <TextBox Text="{Binding Interval, UpdateSourceTrigger=PropertyChanged}" Width="76" Margin="6,0"
+                                         AutomationProperties.Name="检查间隔（秒）" />
+                                <TextBlock Text="秒" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <WrapPanel>
+                                <RadioButton x:Name="MonitorMode" Content="实时监控" />
+                                <RadioButton x:Name="Scheduled" Content="定时检查" ToolTip="最短间隔为 5 秒" />
+                                <RadioButton x:Name="ManualMode" Content="手动检查" />
+                            </WrapPanel>
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Caption}" Margin="0,3,0,0"
+                                   Visibility="{Binding IsChecked, ElementName=Basic, Converter={StaticResource If}}"
+                                   Text="高级配置可调整优先级与适用系统。切换视图会保留已填写的内容。" />
+                        <StackPanel Visibility="{Binding IsChecked, ElementName=Advanced, Converter={StaticResource If}}">
+                            <WrapPanel Margin="0,8,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="优先级" VerticalAlignment="Center" />
+                                <TextBox Text="{Binding Priority, UpdateSourceTrigger=PropertyChanged}" Width="96" Margin="8,0,20,0"
+                                         AutomationProperties.Name="优先级" />
+                                <TextBlock Text="最低版本" VerticalAlignment="Center" />
+                                <ComboBox x:Name="Lower" Width="112" Margin="8,0,14,0" VerticalContentAlignment="Center"
+                                          AutomationProperties.Name="最低版本" />
+                                <TextBlock Text="最高版本" VerticalAlignment="Center" />
+                                <ComboBox x:Name="Upper" Width="112" Margin="8,0,0,0" VerticalContentAlignment="Center"
+                                          AutomationProperties.Name="最高版本" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource CardPanel}" Margin="0,12,0,0"
+                        Visibility="{Binding IsChecked, ElementName=AppTab, Converter={StaticResource If}}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SectionHeader}" Text="默认应用 · 仅观察" />
+                        <TextBlock Style="{StaticResource Hint}" Text="只核对关联标识，不更改系统默认应用。扩展名和协议可用逗号、空格或换行分隔。" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition />
+                                <ColumnDefinition Width="14" />
+                                <ColumnDefinition />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource Caption}" Text="文件扩展名　如 .pdf, .txt" />
+                                <TextBox x:Name="ExtensionInput" Style="{StaticResource Rows}" Text="{Binding Extensions, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="文件扩展名" />
+                                <WrapPanel Visibility="{Binding IsChecked, ElementName=Basic, Converter={StaticResource If}}">
+                                    <Button Style="{StaticResource Preset}" Content="＋ PDF" Tag=".pdf" />
+                                    <Button Style="{StaticResource Preset}" Content="＋ 图片" Tag=".jpg .jpeg .png .webp" ToolTip="添加 JPG、JPEG、PNG、WebP" />
+                                    <Button Style="{StaticResource Preset}" Content="＋ 文本" Tag=".txt .md" ToolTip="添加 TXT、MD" />
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource Caption}" Text="通用 ProgId" />
+                                <TextBox Text="{Binding ProgId, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="通用 ProgId" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Style="{StaticResource Caption}" Text="链接协议　如 http, https" />
+                                <TextBox x:Name="ProtocolInput" Style="{StaticResource Rows}" Text="{Binding Protocols, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="链接协议" />
+                                <WrapPanel Visibility="{Binding IsChecked, ElementName=Basic, Converter={StaticResource If}}">
+                                    <Button Style="{StaticResource Preset}" Content="＋ 网页链接" Tag="http https" ToolTip="添加 HTTP、HTTPS" />
+                                    <Button Style="{StaticResource Preset}" Content="＋ 邮件链接" Tag="mailto" ToolTip="添加 mailto" />
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource Caption}" Text="协议 ProgId" />
+                                <TextBox Text="{Binding ProtocolProgId, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="协议 ProgId" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Style="{StaticResource Caption}" Text="在高级配置中可为每种扩展名单独指定 ProgId，已有映射优先于通用值。"
+                                   Visibility="{Binding IsChecked, ElementName=Basic, Converter={StaticResource If}}" />
+                        <StackPanel Visibility="{Binding IsChecked, ElementName=Advanced, Converter={StaticResource If}}">
+                                <TextBlock Style="{StaticResource Caption}" Text="单独指定 ProgId（优先）　每行一项，如 .pdf=Reader.Document" />
+                                <TextBox Style="{StaticResource Rows}" Text="{Binding Mappings, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="扩展名映射" />
+                                <TextBlock Style="{StaticResource Caption}" Text="应用名称（可选）" />
+                                <TextBox Text="{Binding AppName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="应用名称" />
+                                <TextBlock Style="{StaticResource Caption}" Text="程序路径（仅作记录）" />
+                                <TextBox Text="{Binding AppPath, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="程序路径" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Margin="0,12,0,0">
+                    <StackPanel>
+                        <StackPanel x:Name="LegacyPanel" Visibility="Collapsed">
+                            <TextBlock Style="{StaticResource SectionHeader}" Text="旧版条件 · 仅观察" />
+                            <TextBlock Style="{StaticResource Hint}" Text="此规则包含复杂条件或旧版操作。这里只修改上方的通用选项，原条件完整保留，不会执行删除或写入策略。需要换目标时请另建规则。" />
+                            <TextBox x:Name="LegacyText" Style="{StaticResource Rows}" Margin="0,12,0,0" IsReadOnly="True" />
+                        </StackPanel>
+                        <StackPanel x:Name="SimplePanels">
+                            <StackPanel Visibility="{Binding IsChecked, ElementName=ValueTab, Converter={StaticResource If}}">
+                                <TextBlock Style="{StaticResource SectionHeader}" Text="注册表中的应用偏好" />
+                                <TextBlock Style="{StaticResource Hint}" Text="每行一个具体键路径，如 HKCU\Software\Vendor\App。只有当前用户的部分普通应用偏好可单独授权还原，其他目标（含 HKLM）仅观察。" />
+                                <TextBlock Style="{StaticResource Caption}" Text="键路径" />
+                                <TextBox Style="{StaticResource Rows}" Text="{Binding Keys, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="键路径" />
+                                <TextBlock Style="{StaticResource Caption}" Text="值名称　如 Theme（留空表示默认值，仅观察）" />
+                                <TextBox Text="{Binding ValueName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="值名称" />
+                                <TextBlock Style="{StaticResource Caption}" Text="发现差异时" />
+                                <WrapPanel>
+                                    <RadioButton x:Name="LogOnly" Content="只记录" />
+                                    <RadioButton x:Name="Restore" Content="还原（需另行授权）" />
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <RadioButton x:Name="Exact" Content="匹配指定值" />
+                                    <RadioButton x:Name="Baseline" Content="对比基线" />
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource Hint}" Text="需要对应路径和值名称的基线。缺失时不会自动猜测原值。"
+                                           Visibility="{Binding IsChecked, ElementName=Baseline, Converter={StaticResource If}}" />
+                                <StackPanel Visibility="{Binding IsChecked, ElementName=Exact, Converter={StaticResource If}}">
+                                    <WrapPanel>
+                                        <RadioButton x:Name="TextKind" Content="String" />
+                                        <RadioButton x:Name="IntKind" Content="DWord" />
+                                        <RadioButton x:Name="LongKind" Content="QWord" />
+                                    </WrapPanel>
+                                    <TextBlock Style="{StaticResource Caption}" Margin="0,5,0,4" Text="期望数据　字符串留空代表空串，数字使用有符号十进制" />
+                                    <TextBox Style="{StaticResource Rows}" Text="{Binding Data, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="期望数据" />
+                                </StackPanel>
+                            </StackPanel>
+                            <StackPanel Visibility="{Binding IsChecked, ElementName=EntryTab, Converter={StaticResource If}}">
+                                <TextBlock Style="{StaticResource SectionHeader}" Text="资源管理器入口 · 仅观察" />
+                                <TextBlock Style="{StaticResource Hint}" Text="只检查指定父键下是否存在该 GUID 子项。不会删除入口、关联类或重启资源管理器。" />
+                                <TextBlock Style="{StaticResource Caption}" Text="入口父键路径　以 HKCU 或 HKLM 开头，每行一个" />
+                                <TextBox Style="{StaticResource Rows}" Text="{Binding EntryPaths, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="入口父键路径" />
+                                <TextBlock Style="{StaticResource Caption}" Text="入口 GUID" />
+                                <TextBox Text="{Binding EntryId, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="入口 GUID" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                    <Border.Style>
+                        <Style TargetType="Border" BasedOn="{StaticResource CardPanel}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsChecked, ElementName=AppTab}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

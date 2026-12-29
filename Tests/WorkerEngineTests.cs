@@ -29,6 +29,7 @@ public sealed class WorkerEngineTests : IDisposable
         public bool Legacy { get; set; }
         public bool Unknown { get; set; }
         public bool FailInspection { get; set; }
+        public string? DifferentRule { get; set; }
         public bool LegacyRunning => Unknown ? throw new IOException("unavailable") : Legacy;
         public OsFamily SystemVersion => OsFamily.Win11;
         public List<Feed> Feeds { get; } = [];
@@ -44,24 +45,25 @@ public sealed class WorkerEngineTests : IDisposable
         {
             Calls.Add(rule.Name);
             if (FailInspection) throw new IOException("simulated read failure");
-            return new(true, true, "ok");
+            return new(true, rule.Name != DifferentRule, "observed");
         }
     }
 
     private string Capture(RuleMode mode = RuleMode.Monitor, bool enabled = true,
-        bool withManual = false, int globalPause = 0, int rulePause = 0)
+        bool withManual = false, int globalPause = 0, int rulePause = 0, int extraManual = 0)
     {
         var dir = Directory.CreateDirectory(Path.Combine(_temp, "copy")).FullName;
-        object Rule(RuleMode kind) => new Dictionary<string, object?>
+        object Rule(RuleMode kind, string? name = null) => new Dictionary<string, object?>
         {
             ["$type"] = "EverDefault.Core.Model.CustomRegistryRule, EverDefault.Core",
-            ["Id"] = Guid.NewGuid(), ["Name"] = kind.ToString(), ["Mode"] = (int)kind,
+            ["Id"] = Guid.NewGuid(), ["Name"] = name ?? kind.ToString(), ["Mode"] = (int)kind,
             ["Action"] = (int)RuleAction.LogOnly, ["IntervalSeconds"] = 10,
-            ["PausedUntilUtc"] = rulePause > 0 ? At(rulePause) : null,
-            ["KeyPatterns"] = new[] { @"HKCU\Software\Example" }, ["ValueName"] = kind.ToString()
+            ["PausedUntilUtc"] = name == null && rulePause > 0 ? At(rulePause) : null,
+            ["KeyPatterns"] = new[] { @"HKCU\Software\Example" }, ["ValueName"] = name ?? kind.ToString()
         };
         var rules = new List<object> { Rule(mode) };
         if (withManual) rules.Add(Rule(RuleMode.Manual));
+        for (var i = 0; i < extraManual; i++) rules.Add(Rule(RuleMode.Manual, $"Extra-{i}"));
         var settings = new AppSettings
         {
             MonitoringEnabled = enabled,
@@ -74,6 +76,121 @@ public sealed class WorkerEngineTests : IDisposable
     }
 
     private WorkerEngine Open(int ms = 0) => new(Root, _environment, "test", At(ms));
+
+    [Fact]
+    public void TimedPauseSurvivesRestartExpiresAndRejectsStaleCommands()
+    {
+        var version = Capture(RuleMode.Manual);
+        using (var worker = Open())
+        {
+            Apply(worker, WorkerAction.Activate, 0, version);
+            var paused = Apply(worker, WorkerAction.PauseHour, 100);
+            Assert.True(paused.Paused);
+            Assert.Equal(At(3600100), paused.PauseUntilUtc);
+        }
+        using var resumed = Open(200);
+        var revision = resumed.Status().Revision;
+        Assert.NotNull(Send(resumed, WorkerAction.Check, 3600099).Error);
+        resumed.Tick(At(3600100));
+        Assert.False(resumed.Status().Paused);
+        Assert.Null(resumed.Status().PauseUntilUtc);
+        Assert.NotNull(resumed.Execute(new(WorkerAction.Pause, revision), At(3600110)).Error);
+        Apply(resumed, WorkerAction.Check, 3600200);
+        resumed.Tick(At(3600210));
+        Assert.Single(_environment.Calls);
+    }
+
+    [Fact]
+    public void PauseOneRuleSurvivesGlobalPauseAndRestartWithoutAlteringVersion()
+    {
+        var version = Capture(withManual: true);
+        var archive = new HandoverStore(Root);
+        var rule = archive.Load(version).Rules[0];
+        using (var worker = Open())
+        {
+            var state = Apply(worker, WorkerAction.Activate, 0, version);
+            Assert.NotNull(worker.Execute(new(WorkerAction.PauseRule, state.Revision, "stale", RuleId: rule.Id), At(5)).Error);
+            Assert.NotNull(worker.Execute(new(WorkerAction.PauseRule, state.Revision, version, RuleId: Guid.NewGuid()), At(5)).Error);
+            Assert.Null(worker.Execute(new(WorkerAction.PauseRule, state.Revision, version, RuleId: rule.Id), At(10)).Error);
+            Assert.Equal(At(3600010), worker.Status().RulePauses![rule.Id]);
+            Apply(worker, WorkerAction.Pause, 50);
+        }
+        using var resumed = Open(60);
+        Apply(resumed, WorkerAction.Resume, 70);
+        Assert.Single(resumed.Status().RulePauses!);
+        Apply(resumed, WorkerAction.Check, 100);
+        resumed.Tick(At(1000));
+        Assert.Equal(["Manual"], _environment.Calls);
+        resumed.Tick(At(3600010));
+        resumed.Tick(At(3601010));
+        Assert.Empty(resumed.Status().RulePauses!);
+        Assert.Contains("Monitor", _environment.Calls);
+        Assert.Null(archive.Load(version).Rules[0].PausedUntilUtc);
+    }
+
+    [Fact]
+    public void ResumeCancelsOnlyChosenImportedPauses()
+    {
+        var version = Capture(RuleMode.Manual, globalPause: 60000, rulePause: 80000);
+        using var worker = Open();
+        Apply(worker, WorkerAction.Activate, 0, version);
+        var state = Apply(worker, WorkerAction.Resume, 100);
+        Assert.False(state.Paused);
+        Assert.NotNull(Send(worker, WorkerAction.Check, 200).Error);
+        var id = Assert.Single(state.RulePauses!).Key;
+        Assert.Null(worker.Execute(new(WorkerAction.ResumeRule, state.Revision, version, RuleId: id), At(300)).Error);
+        Apply(worker, WorkerAction.Check, 400);
+        worker.Tick(At(500));
+        Assert.Single(_environment.Calls);
+        var original = new HandoverStore(Root).Load(version);
+        Assert.Equal(At(60000), original.Settings!.PauseUntilUtc);
+        Assert.Equal(At(80000), original.Rules[0].PausedUntilUtc);
+    }
+
+    [Fact]
+    public void ActivityRecordsTransitionsInsteadOfEveryInspection()
+    {
+        var version = Capture(RuleMode.Manual);
+        using var worker = Open();
+        Apply(worker, WorkerAction.Activate, 0, version);
+        foreach (int t in new[] { 10, 20, 30, 40, 50 })
+        {
+            _environment.FailInspection = t is 20 or 30;
+            Apply(worker, WorkerAction.Check, t);
+            worker.Tick(At(t));
+        }
+        Assert.Equal(5, worker.Status().Checks);
+        Assert.Equal(1L, worker.Status().AlertSequence);
+        Assert.Equal(At(20), worker.Status().LastAlert?.CheckedUtc);
+        var log = new ActivityLog(Root).Read();
+        Assert.Equal(2, log.Count);
+        Assert.Single(log, item => item.Success);
+    }
+
+    [Fact]
+    public void FirstDifferenceSurvivesNormalChecksAndPauseWithoutRepeatedAlerts()
+    {
+        var version = Capture(RuleMode.Manual, extraManual: 63);
+        using var worker = Open();
+        Apply(worker, WorkerAction.Activate, 0, version);
+        _environment.DifferentRule = "Manual";
+        Apply(worker, WorkerAction.Check, 10);
+        worker.Tick(At(10));
+        var status = worker.Status();
+        Assert.Equal(64L, status.Checks);
+        Assert.All(status.Recent, entry => Assert.True(entry.Matches));
+        Assert.Equal(1L, status.AlertSequence);
+        Assert.Equal("Manual", status.LastAlert?.RuleName);
+        Assert.Equal(status.LastAlert, Apply(worker, WorkerAction.PauseHour, 20).LastAlert);
+        Assert.Equal(1L, Apply(worker, WorkerAction.Resume, 30).AlertSequence);
+        Apply(worker, WorkerAction.Check, 40);
+        worker.Tick(At(40));
+        Assert.Equal(1L, worker.Status().AlertSequence);
+        Assert.Equal(status.LastAlert, worker.Status().LastAlert);
+        var other = Apply(worker, WorkerAction.Activate, 50, Capture());
+        Assert.Null(other.LastAlert);
+        Assert.Equal(0L, other.AlertSequence);
+    }
 
     private static WorkerReply Send(WorkerEngine worker, WorkerAction action, int ms, string? version = null) =>
         worker.Execute(new WorkerRequest(action, worker.Status().Revision, version), At(ms));
@@ -190,9 +307,31 @@ public sealed class WorkerEngineTests : IDisposable
         Assert.False(worker.Status().Paused);
         Assert.NotNull(Send(worker, WorkerAction.Check, 2999).Error);
         Assert.Empty(_environment.Calls);
+        var previous = worker.Status().Revision;
+        var current = Apply(worker, WorkerAction.Status, 3000);
+        Assert.NotEqual(previous, current.Revision);
+        Assert.Empty(current.RulePauses!);
         Apply(worker, WorkerAction.Check, 3000);
         worker.Tick(At(3000));
         Assert.Equal("Manual", Assert.Single(_environment.Calls));
+    }
+
+    [Fact]
+    public void ExpiryBeforeTickRejectsOldRevisionAndRetainsPendingEligibleManualChecks()
+    {
+        var version = Capture(RuleMode.Manual, rulePause: 1000, extraManual: 66);
+        using var worker = Open();
+        Apply(worker, WorkerAction.Activate, 0, version);
+        var queued = Apply(worker, WorkerAction.Check, 900);
+        worker.Tick(At(950));
+        Assert.Equal(64L, worker.Status().Checks);
+        var stale = worker.Execute(new(WorkerAction.Check, queued.Revision), At(1000));
+        Assert.NotNull(stale.Error);
+        Assert.NotEqual(queued.Revision, stale.Status!.Revision);
+        worker.Tick(At(1010));
+        Assert.Equal(66, _environment.Calls.Distinct().Count());
+        Assert.DoesNotContain("Manual", _environment.Calls);
+        Assert.Equal(stale.Status.Revision, worker.Status().Revision);
     }
 
     [Fact]

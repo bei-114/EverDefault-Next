@@ -32,12 +32,14 @@ internal static class Program
         RecoveryProbe.Verify();
         var (observed, protectedReport) = WorkerProbe.Verify();
         var app = new App();
-        var window = new MainWindow();
+        var window = new MainWindow(new NextPreferences());
         T Control<T>(string name) where T : FrameworkElement => (T)window.FindName(name);
 
-        void Render(string stem, int width = 1100, int height = 720)
+        void Render(string stem, int width = 1100, int height = 720, Window? dialog = null)
         {
-            var root = (FrameworkElement)window.Content;
+            var root = (FrameworkElement)(dialog ?? window).Content;
+            if (dialog != null && root is Panel panel && panel.Background == null)
+                panel.Background = dialog.Background;
             root.Measure(new Size(width, height));
             root.Arrange(new Rect(0, 0, width, height));
             root.UpdateLayout();
@@ -57,18 +59,55 @@ internal static class Program
         }
 
         Render("home");
+        var temporary = Directory.CreateTempSubdirectory("edn-preferences-");
+        try
+        {
+            var expected = new NextPreferences(true, true, true);
+            Check(NextPreferences.Load(temporary.FullName) == new NextPreferences(), "clean preferences");
+            expected.Save(temporary.FullName);
+            Check(NextPreferences.Load(temporary.FullName) == expected, "settings round trip");
+            File.WriteAllText(Path.Combine(temporary.FullName, "preferences.json"), "{");
+            Check(NextPreferences.Load(temporary.FullName) == new NextPreferences(), "corrupt preferences");
+            Render("settings", 640, 640, new SettingsWindow(expected, allowStartup: false));
+        }
+        finally { temporary.Delete(true); }
+        var editor = new RuleEditorWindow(protectedReport.Data.Rules[0]);
+        Check(((RadioButton)editor.FindName("ValueTab")).IsChecked == true, "preference editor");
+        Render("editor", 760, 760, editor);
+        var adopt = new AdoptDefaultsWindow();
+        var explorer = new ExplorerWindow();
+        Render("adopt", 780, 610, adopt);
+        Render("explorer", 780, 610, explorer);
+        Check(adopt.SelectedRules.Count + explorer.SelectedRules.Count == 0, "nothing preselected");
+        Render("activity", 780, 560, new ActivityWindow());
+        var commands = new CommandWindow([new("立即检查", () => { }), new("新建规则", () => { })]);
+        ((TextBox)commands.FindName("Query")).Text = "规则";
+        Check(((ListBox)commands.FindName("Choices")).Items.Count == 1, "command search");
+        Render("commands", 560, 390, commands);
+        window.ShowRuntime(observed with { Paused = true, PauseUntilUtc = DateTime.UtcNow.AddHours(1) }, [observed.Version!]);
+        Check(Control<Border>("PauseBanner").Visibility == Visibility.Visible && !Control<Button>("PauseHour").IsEnabled, "pause banner");
         Control<RadioButton>("RuntimeTab").IsChecked = true;
         Check(Control<ScrollViewer>("RuntimePage").Visibility == Visibility.Visible, "runtime page");
         window.ShowRuntime(observed, [observed.Version!]);
+        Check(Control<Border>("PauseBanner").Visibility == Visibility.Collapsed, "banner dismissed");
         Check(Control<Button>("CheckWorker").IsEnabled && !Control<Button>("StartWorker").IsEnabled, "worker controls");
         Render("runtime");
         Check(Control<Button>("Undo").IsEnabled && Control<Button>("Disarm").IsEnabled, "undo and disarm");
         window.ShowActiveReport(observed.Version!, protectedReport);
+        window.ShowRuntime(observed with { RulePauses = new Dictionary<Guid, DateTime>
+            { [protectedReport.Rows[0].Id] = DateTime.UtcNow.AddMinutes(5) } }, [observed.Version!]);
+        Check((string)Control<Button>("PauseItem").Content == "恢复" && !Control<Button>("RepairRule").IsEnabled, "paused rule");
+        window.ShowRuntime(observed, [observed.Version!]);
         Check(!Control<Button>("ProtectRule").IsEnabled && Control<Button>("RepairRule").IsEnabled, "armed rule");
         Control<ListBox>("Rules").SelectedIndex = 1;
         Check(Control<Button>("ProtectRule").IsEnabled, "eligible schedule");
         Render("protection");
         var demo = Preview.Demo();
+        var temporaryPause = new PauseView(false, null, new Dictionary<Guid, DateTime>
+            { [demo.Rows[3].Id] = DateTime.UtcNow.AddHours(1) });
+        var live = Preview.Analyze(demo.Data, temporaryPause);
+        Check(live.Rows[3].State == ReviewState.Paused && live.Rows[4].State == ReviewState.Ready &&
+            live.Rows[5].State != ReviewState.Paused && demo.Rows[3].State == ReviewState.Conflict, "live conflict resolution");
         window.ShowReport(demo);
         Check(Control<StackPanel>("ProtectionDetail").Visibility == Visibility.Collapsed, "offline report cannot write");
         var list = Control<ListBox>("Rules");
@@ -98,7 +137,7 @@ internal static class Program
         Check(Control<ScrollViewer>("StoragePage").Visibility == Visibility.Visible, "storage page");
         Control<Button>("Dismiss").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(!Control<RadioButton>("ResultsTab").IsEnabled && list.Items.Count == 0, "dismiss");
-        Console.WriteLine("WPF smoke passed: navigation, demo, details, filtering, dark theme, no results, dismiss.");
+        Console.WriteLine("WPF smoke passed: preferences, editor, catalogs, activity, commands, pause controls, navigation, filtering, themes and dismiss.");
         app.Shutdown();
     }
 }

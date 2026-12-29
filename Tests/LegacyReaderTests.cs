@@ -28,6 +28,18 @@ public sealed class LegacyReaderTests : IDisposable
     public void Dispose() => _copy.Delete(recursive: true);
 
     [Fact]
+    public void OffsetPauseDeadlinesAreNormalizedToUtc()
+    {
+        Write("rules.json", "[" + Custom.Replace("00:00:00Z", "08:00:00+08:00") + "]");
+        Write("settings.json", """{"MonitoringEnabled":true,"PauseUntilUtc":"2032-03-31T20:00:00-04:00"}""");
+        var data = LegacyReader.Read(_copy.FullName);
+        var midnight = new DateTime(2032, 4, 1, 0, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(midnight, data.Settings!.PauseUntilUtc);
+        Assert.Equal(midnight, data.Rules[0].PausedUntilUtc);
+        Assert.Equal(DateTimeKind.Utc, data.Rules[0].PausedUntilUtc!.Value.Kind);
+    }
+
+    [Fact]
     public void OriginalNet48SerializerFixturesPreserveRuleOrderAndExplainMissingBaseline()
     {
         var folder = Path.Combine(AppContext.BaseDirectory, "Fixtures", "v2");

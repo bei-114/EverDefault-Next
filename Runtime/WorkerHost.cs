@@ -20,7 +20,8 @@ public static class WorkerHost
             TokenImpersonationLevel.Identification);
         await pipe.ConnectAsync(800, timeout.Token).ConfigureAwait(false);
         await Write(pipe, request, timeout.Token).ConfigureAwait(false);
-        var reply = await Read<WorkerReply>(pipe, 256 * 1024, timeout.Token).ConfigureAwait(false);
+        // 10,000 paused rules plus bounded recent events and protection status.
+        var reply = await Read<WorkerReply>(pipe, 2 * 1024 * 1024, timeout.Token).ConfigureAwait(false);
         if (reply.Protocol != 3) throw new InvalidDataException("后台协议版本不兼容。");
         return reply;
     }

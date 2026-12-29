@@ -161,8 +161,11 @@ internal static class WorkerProbe
                     observed = Call(WorkerAction.Protect, observed.Revision, version, report.Rows[0].Id);
                     if (File.ReadAllText(theme) != "dark" || observed.Protection is not { Pending: 1, Armed.Length: 1 })
                         throw new InvalidOperationException("Protection was not applied.");
-                    var paused = Call(WorkerAction.Pause, observed.Revision);
-                    if (!paused.Paused) throw new InvalidOperationException("Pause not confirmed.");
+                    var single = Call(WorkerAction.PauseRule, observed.Revision, version, report.Rows[1].Id);
+                    if (single.RulePauses?.Count != 1 || single.Protection?.Armed.Length != 0)
+                        throw new InvalidOperationException("Single pause did not revoke grants.");
+                    var paused = Call(WorkerAction.PauseHour, single.Revision);
+                    if (!paused.Paused || paused.PauseUntilUtc == null) throw new InvalidOperationException("Pause not confirmed.");
                 }
                 finally
                 {
@@ -177,7 +180,11 @@ internal static class WorkerProbe
                 try
                 {
                     var restored = WaitFor(reader, s => s.Version == version && s.Paused && s.Checks >= observed.Checks);
-                    var active = Call(WorkerAction.Resume, restored.Revision);
+                    if (restored.PauseUntilUtc == null || restored.RulePauses?.Count != 1)
+                        throw new InvalidOperationException("Pause deadlines lost on restart.");
+                    var global = Call(WorkerAction.Resume, restored.Revision);
+                    var active = Call(WorkerAction.ResumeRule, global.Revision, version, report.Rows[1].Id);
+                    if (active.RulePauses?.Count != 0) throw new InvalidOperationException("Rule pause not cleared.");
                     if (active.Paused) throw new InvalidOperationException("Resume not confirmed.");
                     if (active.Protection is not { Pending: 1, Armed.Length: 0 })
                         throw new InvalidOperationException("The grant must not survive a restart.");

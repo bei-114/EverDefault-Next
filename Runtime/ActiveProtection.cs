@@ -152,7 +152,7 @@ internal sealed class ActiveProtection
                 writes++;
             }
             _message = $"已修复并回读核实 {writes} 项。";
-            return new(true, true, _message);
+            return new(true, true, _message, Repaired: true);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
@@ -165,19 +165,21 @@ internal sealed class ActiveProtection
 
     public void Resolve(string? version, bool undo)
     {
-        Disarm();
         var previous = _pending;
         Refresh();
         if (_journalFault || _pending.Count == 0 || version != _pending[0].Version ||
             !previous.SequenceEqual(_pending))
             throw new InvalidOperationException("撤销记录已变化或不可用，请刷新后重试。");
 
+        // Keeping the changes destroys the undo record. Require the same user
+        // and ownership checks as an undo, even though no value is replaced.
+        Writer();
+        Disarm();
         int completed = 0;
         try
         {
             if (undo)
             {
-                Writer();
                 var source = _archive.Load(version);
                 var rules = source.Rules.ToDictionary(r => r.Id);
                 var baselines = source.Baselines.ToLookup(b => b.RuleId);

@@ -10,6 +10,9 @@ internal sealed class ObservationSession : IDisposable
     private readonly PreviewData _data;
     private readonly IRuntimeEnvironment _environment;
     private readonly ActiveProtection _protection;
+    private readonly ActivityLog _activity;
+    private readonly Dictionary<Guid, (bool Success, bool? Matches)> _outcomes = [];
+    private IReadOnlyDictionary<Guid, DateTime> _rulePauses = new Dictionary<Guid, DateTime>();
     private readonly RuleScheduler _scheduler = new();
     private readonly Dictionary<Guid, BaselineRecord[]> _baselines;
     private readonly Queue<Observation> _recent = new();
@@ -20,33 +23,61 @@ internal sealed class ObservationSession : IDisposable
     private DateTime _nextBoundary, _reconcile;
     private bool _paused;
     private int _monitored, _scheduled, _manualCount;
-    private long _checks;
+    private long _checks, _alertSequence;
+    private Observation? _lastAlert;
     public string Version { get; }
     public bool Dirty { get; private set; }
     public bool UserPaused { get; private set; }
     public string? Warning { get; private set; }
 
     public ObservationSession(string version, PreviewData data, Progress? progress,
-        IRuntimeEnvironment environment, bool paused, DateTime now, ActiveProtection protection)
+        IRuntimeEnvironment environment, bool paused, DateTime now, ActiveProtection protection, ActivityLog activity,
+        ObservationSession? previous = null)
     {
         Version = version;
         _data = data;
         _environment = environment;
         _protection = protection;
+        _activity = activity;
         _baselines = data.Baselines.GroupBy(b => b.RuleId).ToDictionary(g => g.Key, g => g.ToArray());
         if (progress != null)
         {
             _checks = progress.Checks;
-            foreach (var entry in progress.Recent) _recent.Enqueue(entry);
+            foreach (var entry in progress.Recent)
+            {
+                _recent.Enqueue(entry);
+                _outcomes[entry.RuleId] = (entry.Success, entry.Matches);
+            }
+        }
+        if (previous?.Version == version)
+        {
+            // The 60 most recent checks are not a change log. Preserve the full
+            // outcome map and the last alert across a same-version pause/resume.
+            _outcomes = new(previous._outcomes);
+            _alertSequence = previous._alertSequence;
+            _lastAlert = previous._lastAlert;
+            _manual = new(previous._manual);
         }
         UserPaused = paused;
         Configure(now, progress?.Due);
+    }
+
+    public bool ContainsRule(Guid id) => _data.Rules.Any(rule => rule.Id == id);
+
+    // The host advances deadlines before checking the revision of any command.
+    public bool Advance(DateTime now)
+    {
+        if (now < _nextBoundary) return false;
+        Configure(now);
+        return true;
     }
 
     private void Configure(DateTime now, IReadOnlyDictionary<Guid, DateTime>? restored = null)
     {
         var settings = _data.Settings;
         _paused = UserPaused || settings?.PauseUntilUtc > now;
+        _rulePauses = _data.Rules.Where(rule => rule.PausedUntilUtc > now)
+            .GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.Max(r => r.PausedUntilUtc!.Value));
         _nextBoundary = DateTime.MaxValue;
         if (settings?.PauseUntilUtc > now) _nextBoundary = settings.PauseUntilUtc.Value;
         foreach (var rule in _data.Rules)
@@ -63,7 +94,14 @@ internal sealed class ObservationSession : IDisposable
         _scheduled = _rules.Values.Count(r => r.Mode == RuleMode.Schedule);
         _manualCount = _rules.Count - _monitored - _scheduled;
         _scheduler.Configure(_rules.Values, now, restored);
-        _manual.Clear();
+        // A deadline may change eligibility in the middle of a manual batch.
+        // Keep only still-eligible pending IDs, without adding newly resumed ones.
+        for (int remaining = _manual.Count; remaining > 0; remaining--)
+        {
+            var id = _manual.Dequeue();
+            if (!_paused && _rules.TryGetValue(id, out var rule) && !(rule.PausedUntilUtc > now))
+                _manual.Enqueue(id);
+        }
         Subscribe(monitors, now);
     }
 
@@ -92,7 +130,6 @@ internal sealed class ObservationSession : IDisposable
 
     public void RequestCheck(DateTime now)
     {
-        if (now >= _nextBoundary) Configure(now);
         if (_paused) throw new InvalidOperationException("暂停期间不能执行检查。");
         if (_manual.Count != 0) throw new InvalidOperationException("上一次手动检查尚未结束。");
         foreach (var rule in _rules.Values)
@@ -102,7 +139,6 @@ internal sealed class ObservationSession : IDisposable
 
     public (RuleBase Rule, ProtectionPlan Plan) Plan(Guid id, DateTime now)
     {
-        if (now >= _nextBoundary) Configure(now);
         if (_paused || _data.Settings?.MonitoringEnabled != true || _data.Settings.PauseUntilUtc > now ||
             !_rules.TryGetValue(id, out var rule) || rule.PausedUntilUtc > now ||
             !rule.Supports(_environment.SystemVersion))
@@ -130,7 +166,6 @@ internal sealed class ObservationSession : IDisposable
 
     public void Tick(DateTime now)
     {
-        if (now >= _nextBoundary) Configure(now);
         if (_paused) return;
         if (now >= _reconcile && _monitored > 0 && (_feed == null || _feed.FallbackCount > 0))
         {
@@ -179,8 +214,23 @@ internal sealed class ObservationSession : IDisposable
         Dirty = true;
         if (_recent.Count >= 60) _recent.Dequeue();
         var name = string.IsNullOrWhiteSpace(rule.Name) ? "未命名规则" : rule.Name;
-        _recent.Enqueue(new(now, rule.Id, name[..Math.Min(name.Length, 96)], result.Success,
-            result.Matches, result.Message[..Math.Min(result.Message.Length, 240)]));
+        var entry = new Observation(now, rule.Id, name[..Math.Min(name.Length, 96)], result.Success,
+            result.Matches, result.Message[..Math.Min(result.Message.Length, 240)], result.Repaired);
+        _recent.Enqueue(entry);
+        var outcome = (result.Success, result.Matches);
+        var changed = _outcomes.TryGetValue(rule.Id, out var previous)
+            ? previous != outcome : !result.Success || result.Matches != true;
+        _outcomes[rule.Id] = outcome;
+        if (result.Repaired || (changed && (!result.Success || result.Matches == false)))
+        {
+            _lastAlert = entry;
+            _alertSequence++;
+        }
+        if (changed || result.Repaired)
+        {
+            try { _activity.Append(entry); }
+            catch (Exception e) when (e is not OutOfMemoryException) { Warning = "活动记录写入失败，检查仍在继续。"; }
+        }
     }
 
     public Progress Checkpoint() => new(1, Version, new(_scheduler.Snapshot()), _checks, _recent.ToArray());
@@ -194,7 +244,9 @@ internal sealed class ObservationSession : IDisposable
     public WorkerStatus Status(Guid revision, string mode, string? notice) => new(revision, Version, mode, _paused,
         _data.Rules.Count, _monitored, _scheduled, _manualCount, _feed?.ActiveCount ?? 0,
         _feed?.FallbackCount ?? _monitored, _checks, notice ?? Warning ??
-        (_paused && !UserPaused ? "2.x 全局暂停尚未到期。" : null), _recent.Reverse().ToArray());
+        (_paused && !UserPaused ? "全局暂停到期后自动恢复观察。" : null), _recent.Reverse().ToArray(),
+        PauseUntilUtc: _paused && !UserPaused ? _data.Settings?.PauseUntilUtc : null, RulePauses: _rulePauses,
+        AlertSequence: _alertSequence, LastAlert: _lastAlert);
 
     public void Dispose() => _feed?.Dispose();
 }

@@ -24,6 +24,19 @@ public sealed class ActiveProtectionWindowsTests
         }
     }
 
+    [WindowsCiFact]
+    public void HostedCatalogDiscoveryUsesOnlyReadOnlyWindowsApis()
+    {
+        var catalog = DefaultCatalog.ReadCurrent();
+        var expected = DefaultCatalog.Scan(_ => (null, null)).Missing;
+        Assert.Equal(expected, catalog.Items.Count + catalog.Missing + catalog.Unavailable);
+        Assert.True(catalog.Unavailable < expected, "No formats could be queried on this runner.");
+        Assert.All(DefaultCatalog.CreateRules(catalog.Items), rule => Assert.Equal(RuleAction.LogOnly, rule.Action));
+        var explorer = ExplorerCatalog.ReadCurrent();
+        Assert.True(explorer.UnavailableRoots < 6, "No Explorer roots could be queried.");
+        Assert.All(explorer.Items, item => Assert.Equal(RuleAction.LogOnly, item.ToRule().Action));
+    }
+
     // 归档、订阅、读值、写入和撤销均使用真实实现。仅隔离测试进程的宿主环境。
     private sealed class HostedEnvironment : IRuntimeEnvironment
     {

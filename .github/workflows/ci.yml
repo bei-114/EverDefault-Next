@@ -27,13 +27,13 @@ jobs:
         run: dotnet restore EverDefault.Next.slnx
       - name: Build
         run: dotnet build EverDefault.Next.slnx -c Release --no-restore
-      - name: Test storage, scheduling, consent, registry events, repair and undo
+      - name: Test rule editing, catalogs, history, scheduling, registry events, consent and undo
         shell: pwsh
         run: |
           dotnet test Tests/Next.Tests.csproj -c Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFileName=results.trx" --results-directory artifacts/tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$report = Get-Content -Raw artifacts/tests/results.trx
-          foreach ($name in 'NativeSignalIsSharedRearmedAndReconfigured','HostedRoundTripChecksNamedValuesAndRejectsConcurrentChanges','NativeChangeRequiresConsentAndUndoRestoresThePreGrantValue') {
+          foreach ($name in 'NativeSignalIsSharedRearmedAndReconfigured','HostedRoundTripChecksNamedValuesAndRejectsConcurrentChanges','NativeChangeRequiresConsentAndUndoRestoresThePreGrantValue','HostedCatalogDiscoveryUsesOnlyReadOnlyWindowsApis') {
             $passed = $report.TestRun.Results.UnitTestResult | Where-Object { $_.testName.EndsWith(".$name") -and $_.outcome -eq 'Passed' }
             if (-not $passed) { throw "Required isolated Windows test did not pass: $name" }
           }
@@ -49,6 +49,17 @@ jobs:
           }
       - name: Start and stop the packaged user worker
         run: dotnet run --project Smoke/Next.Smoke.csproj -c Release --no-build -- --verify-package artifacts/win-x64/EverDefault.Next.exe
+      - name: Build and verify the per-user installer on a disposable Windows runner
+        shell: pwsh
+        env:
+          EVERDEFAULT_RUNNER: ${{ runner.environment }}
+        run: ./packaging/test-installer.ps1
+      - uses: actions/upload-artifact@v5
+        with:
+          name: EverDefault-Next-Setup
+          path: artifacts/setup/EverDefault-Next-Setup.exe
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v5
         with:
           name: EverDefault-Next-win-x64

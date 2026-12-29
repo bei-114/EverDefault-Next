@@ -14,10 +14,10 @@ public static class Preview
         _ => OsFamily.Win11
     };
 
-    public static ReviewReport Analyze(PreviewData data)
+    public static ReviewReport Analyze(PreviewData data, PauseView? live = null)
     {
         var now = DateTime.UtcNow;
-        var rows = PreviewEngine.Analyze(data, now, TargetOs(data));
+        var rows = PreviewEngine.Analyze(data, now, TargetOs(data), live);
         var details = rows.Select((row, index) =>
             row with { MoreTargets = RulePreview.DescribeMore(data.Rules[index]) }).ToArray();
         return new ReviewReport(data, details, now);
