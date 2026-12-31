@@ -21,7 +21,7 @@
 
 ## 双后台联跑
 
-Windows CI 的 `coexist` 任务在独立的 GitHub 托管 Windows 虚拟机上构建[原版 2.1.0](https://github.com/BUGJI/EverDefault/tree/cecec370f5c1c3bc6bd9015647e0502756777d19) 和 Next 自包含用户后台。测试要求两个配置目录都不存在，无需安装服务。所有规则和应用名称都是合成数据。
+Windows CI 的 `coexist` 任务在独立的 GitHub 托管 Windows 虚拟机上构建[原版 2.1.0](https://github.com/BUGJI/EverDefault/tree/abeb0109ca4b95589fbc65716de090f917220d66) 和 Next 自包含用户后台。测试要求两个配置目录都不存在，无需安装服务。所有规则和应用名称都是合成数据。
 
 | 测试 | 2.x 的工作 | 对 Next 的要求 |
 | --- | --- | --- |
