@@ -117,7 +117,7 @@ public static class PreviewEngine
         foreach (var raw in rule.Extensions ?? [])
         {
             var ext = DefaultAppRule.NormalizeExtension(raw);
-            if (string.IsNullOrWhiteSpace(ext) || ext == ".")
+            if (!AssociationFormat.IsExtension(ext))
             {
                 missing = true;
                 continue;
@@ -133,7 +133,7 @@ public static class PreviewEngine
         foreach (var raw in rule.Protocols ?? [])
         {
             var protocol = DefaultAppRule.NormalizeProtocol(raw);
-            if (string.IsNullOrWhiteSpace(protocol))
+            if (!AssociationFormat.IsProtocol(protocol, raw))
             {
                 missing = true;
                 continue;
@@ -148,7 +148,7 @@ public static class PreviewEngine
         var action = string.IsNullOrWhiteSpace(rule.AppName) ? "仅观察默认应用" : $"仅观察默认应用 · {rule.AppName.Trim()}";
         var targets = Summary(examples, count);
         if (count == 0 || missing)
-            return new(module, targets, action, ReviewState.Blocked, "请为每个扩展名或协议指定应用标识。");
+            return new(module, targets, action, ReviewState.Blocked, "请检查扩展名和协议的格式，并为每项指定应用标识。");
         if (rule.Action == RuleAction.LogOnly)
             return new(module, targets, "观察默认应用变化", ReviewState.Ready, "只对比当前关联。需要调整时请前往 Windows 默认应用设置。");
         if (rule.Action != RuleAction.Restore)

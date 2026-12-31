@@ -28,17 +28,18 @@ public partial class MainWindow
     {
         if (_polling) return;
         var epoch = _epoch;
+        bool observe = _preferences.ResumeObservationOnLogin;
         bool StillIdle() => !_closed && !_exit && !_busy && _epoch == epoch && _child == null && _worker == null;
         async Task Connect()
         {
             var status = await Send(new(WorkerAction.Status));
             if (StillIdle()) Display(status);
         }
-        static Task<bool> Eligible() => Task.Run(() =>
+        Task<bool> Eligible() => Task.Run(() =>
         {
             var environment = new WindowsEnvironment();
             return DesktopSession.CanResume(WindowsEnvironment.Root, environment.Values != null,
-                environment.LegacyRunning, RememberedGrants.CanResume);
+                environment.LegacyRunning, root => RememberedGrants.CanResumeAtLogin(root, observe, environment.SystemVersion));
         });
 
         _polling = true;
@@ -46,18 +47,21 @@ public partial class MainWindow
         {
             if (!await DesktopSession.NeedsLoginWorkerAsync(login, shortcut, Connect, Eligible, StillIdle)) return;
             // The user may have disabled startup or issued a command while we waited.
-            if (!SettingsView.HasCurrentLoginShortcut() || !StillIdle()) return;
-            await StartBackgroundAsync();
+            if (!SettingsView.HasCurrentLoginShortcut() || !StillIdle() ||
+                (observe && !NextPreferences.Load().ResumeObservationOnLogin)) return;
+            await StartBackgroundAsync(atLogin: true);
             if (!_closed && _worker?.Protection is { } protections)
             {
                 int count = protections.Armed.Intersect(protections.Remembered).Count();
                 Status.Text = count > 0 ? $"已在登录时恢复 {count} 条保护。" :
+                    observe && _worker is { Version: not null, Paused: false } && protections.Armed.Length == 0
+                    ? "已在登录时恢复只读观察。没有启用主动保护。" :
                     "后台已连接，未恢复主动保护。请到「后台与保护」查看原因。";
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (StillIdle()) Status.Text = "未能确认登录保护状态，请在「后台与保护」中检查。";
+            if (StillIdle()) Status.Text = "未能确认登录时的后台状态，请在「后台与保护」中检查。";
         }
         finally { _polling = false; }
     }

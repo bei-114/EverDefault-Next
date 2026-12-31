@@ -35,7 +35,7 @@ public partial class MainWindow
         PageHost.Visibility = Visibility.Collapsed;
         FormHost.Content = form;
         FormHost.Visibility = Visibility.Visible;
-        Status.Text = "在当前窗口编辑   ·   Esc 取消";
+        Status.Text = form is AssociationPage ? "核对当前用户的默认应用   ·   Esc 返回" : "在当前窗口编辑   ·   Esc 取消";
         return completion.Task;
     }
 }

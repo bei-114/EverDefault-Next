@@ -56,10 +56,37 @@ internal sealed class RuntimeJournal(string root)
     // A separate generation makes a stale selection unusable after revocation,
     // even when a concurrent reader prevents replacement of selection.json.
     private string GrantEpochFile => Path.Combine(root, "grant-epoch.json");
-    public Guid GrantEpoch => Read<Epoch>(GrantEpochFile)?.Id ?? Guid.Empty;
+    private string RevokedFile => Path.Combine(root, "grant-revoked.json");
+    public Guid GrantEpoch
+    {
+        get
+        {
+            var id = Read<Epoch>(GrantEpochFile)?.Id ?? Guid.Empty;
+            if (id == Guid.Empty) return Guid.Empty;
+            // Only a confirmed absence permits restoration. File.Exists would
+            // also report false on access errors. The marker has no payload to trust.
+            try { File.GetAttributes(RevokedFile); return Guid.Empty; }
+            catch (FileNotFoundException) { return id; }
+        }
+    }
     private sealed record Epoch(Guid Id);
-    public void PublishEpoch(Guid id) => Write(GrantEpochFile, new Epoch(id));
-    public void RevokeEpoch() => File.Delete(GrantEpochFile);
+    public void PublishEpoch(Guid id)
+    {
+        // Never clear the fallback while the previous generation still matches.
+        Write(GrantEpochFile, new Epoch(id));
+        File.Delete(RevokedFile);
+    }
+
+    public void RevokeEpoch()
+    {
+        try { File.Delete(GrantEpochFile); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Readers may block replacement of both the selection and epoch.
+            // A single durable marker invalidates both until a new opt-in.
+            Write(RevokedFile, new Epoch(Guid.Empty));
+        }
+    }
     public void Save(Progress state) => Write(ProgressFile(state.Version), state);
 
     private static T? Read<T>(string file) where T : class

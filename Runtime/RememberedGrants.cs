@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using EverDefault.Core.Model;
 
 namespace EverDefault.Next;
 
@@ -58,17 +59,50 @@ public static class RememberedGrants
     }
 
     // This read-only login probe never creates a profile or starts the worker.
-    public static bool CanResume(string root)
+    public static bool CanResume(string root) => CanResumeAtLogin(root, false, OsFamily.Unknown);
+
+    public static bool CanResumeAtLogin(string root, bool allowObservation, OsFamily system)
     {
         try
         {
             var journal = new RuntimeJournal(root);
-            if (journal.ReadSelection() is not { Version: string version, Grants: not null } selection) return false;
+            if (journal.ReadSelection() is not { Version: string version, Paused: false } selection) return false;
+            // Only a grant-free selection may use the separate read-only opt-in.
+            // Never reinterpret invalid or revoked consent as an observation request.
+            if (selection.Grants == null)
+                return allowObservation && CanObserve(root, version, selection.Overrides, system);
             var ids = Open(root, journal, selection);
             var data = new HandoverStore(root).Load(version);
             return data.Settings?.MonitoringEnabled == true &&
                 ids.All(id => data.Rules.Any(r => r.Id == id && r.Enabled));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
+    }
+
+    private static bool CanObserve(string root, string version, PauseOverrides? overrides, OsFamily system)
+    {
+        var data = new HandoverStore(root).Load(version);
+        if (data.Settings is not { MonitoringEnabled: true } settings) return false;
+        // Apply the same pause overlay as the worker to this private archive copy.
+        if (overrides != null)
+        {
+            if (overrides.Global is { } until) settings.PauseUntilUtc = until;
+            var rules = data.Rules.ToDictionary(rule => rule.Id);
+            foreach (var (id, deadline) in overrides.Rules)
+            {
+                if (!rules.TryGetValue(id, out var rule)) return false;
+                rule.PausedUntilUtc = deadline;
+            }
+        }
+        var now = DateTime.UtcNow;
+        if (settings.PauseUntilUtc > now) return false;
+        var os = settings.OsOverride is OsFamily.Win7 or OsFamily.Win8 or OsFamily.Win10 or OsFamily.Win11
+            ? settings.OsOverride : system;
+        var rows = PreviewEngine.Analyze(data, now, os);
+        for (int i = 0; i < rows.Count; i++)
+            if (rows[i].State is ReviewState.Ready or ReviewState.Review &&
+                data.Rules[i].Mode is RuleMode.Monitor or RuleMode.Schedule)
+                return true;
+        return false;
     }
 }

@@ -9,6 +9,7 @@ namespace EverDefault.Next.Desktop;
 public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = false, bool Notifications = false)
 {
     public bool HideOnLogin { get; init; }
+    public bool ResumeObservationOnLogin { get; init; }
     public UpdateSchedule Updates { get; init; } = new();
     [JsonInclude] public Guid Revision { get; private set; }
 

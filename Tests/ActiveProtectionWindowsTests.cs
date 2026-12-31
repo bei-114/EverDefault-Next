@@ -70,6 +70,55 @@ public sealed class ActiveProtectionWindowsTests
     }
 
     [WindowsCiFact]
+    public void HostedDefaultAppReviewSurvivesReadOnlyLoginWithoutArmingWrites()
+    {
+        Assert.True(HostedCi);
+        var temp = Directory.CreateTempSubdirectory("ed-association-ci-");
+        try
+        {
+            var root = Path.Combine(temp.FullName, "runtime");
+            var source = temp.CreateSubdirectory("input").FullName;
+            var rule = new DefaultAppRule
+            {
+                Name = "示例浏览器", AppName = "Demo", Extensions = [".html", ".htm"],
+                Protocols = ["http", "https"], ProtocolProgId = "Demo.Browser", ProgId = "Demo.Document"
+            };
+            var row = JsonSerializer.SerializeToNode(rule)!.AsObject();
+            row["$type"] = "EverDefault.Core.Model.DefaultAppRule, EverDefault.Core";
+            File.WriteAllText(Path.Combine(source, "rules.json"), JsonSerializer.Serialize(new[] { row }));
+            File.WriteAllText(Path.Combine(source, "settings.json"), JsonSerializer.Serialize(new AppSettings()));
+            File.WriteAllText(Path.Combine(source, "baselines.json"), "[]");
+            var store = new HandoverStore(root);
+            var version = store.Capture(source);
+            var plan = new AssociationReview(Preview.Analyze(store.Load(version)));
+            var results = plan.Scan();
+            Assert.Equal(4, results.Length);
+            Assert.DoesNotContain(results, r => r.Matches);
+            Assert.Equal(DefaultSettingsLink.General, DefaultSettingsLink.Resolve(".html", "Demo.Document"));
+
+            var now = DateTime.UtcNow;
+            var environment = new HostedEnvironment();
+            using (var worker = new WorkerEngine(root, environment, "用户进程", now))
+            {
+                var reply = worker.Execute(new(WorkerAction.Activate, worker.Status().Revision, version), now);
+                Assert.Null(reply.Error);
+            }
+            Assert.False(RememberedGrants.CanResumeAtLogin(root, false, environment.SystemVersion));
+            Assert.True(RememberedGrants.CanResumeAtLogin(root, true, environment.SystemVersion));
+            using var next = new WorkerEngine(root, environment, "用户进程", now);
+            next.Tick(now.AddSeconds(1));
+            var state = next.Status();
+            Assert.Equal(version, state.Version);
+            Assert.Equal(rule.Id, Assert.Single(state.Recent).RuleId);
+            Assert.Equal(1, state.AlertSequence);
+            Assert.Empty(state.Protection!.Armed);
+            Assert.Empty(state.Protection.Remembered);
+            Assert.Empty(new RepairJournal(root).Pending());
+        }
+        finally { temp.Delete(recursive: true); }
+    }
+
+    [WindowsCiFact]
     public void RememberedGrantRechecksRealPreferenceOnWorkerRestart()
     {
         Assert.True(HostedCi);

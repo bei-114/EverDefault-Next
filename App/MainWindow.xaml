@@ -49,7 +49,7 @@
                                    VerticalAlignment="Center" Margin="9,0,14,0" />
                         <Border Width="1" Height="18" Background="{DynamicResource CardBorderBrush}" />
                         <Border Background="{DynamicResource AccentSubtleBrush}" CornerRadius="4" Padding="8,3" Margin="14,0">
-                            <TextBlock Text="Preview 7" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
+                            <TextBlock Text="Preview 8" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
                         </Border>
                     </StackPanel>
                 </DockPanel>
@@ -211,6 +211,8 @@
                         </Grid.RowDefinitions>
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                <Button x:Name="ReviewDefaults" Content="核对关联" Click="OnReviewDefaults" Visibility="Collapsed"
+                                        ToolTip="逐项核对当前用户的默认应用，或导出供管理员复核的策略 XML" Margin="0,0,8,0" />
                                 <Button x:Name="LibraryMenu" Content="更多  ▾" Click="OnLibraryMenu">
                                     <Button.ContextMenu>
                                         <ContextMenu>
@@ -339,7 +341,7 @@
                                                     <Button x:Name="ForgetRule" Content="停止并忘记" Click="OnForgetRule"
                                                             Visibility="Collapsed" Padding="9,5" Margin="0,0,6,4" />
                                                     <Button x:Name="RepairRule" Content="修复一次" Click="OnProtectRule" Padding="9,5" Margin="0,0,0,4" />
-                                                    <Button x:Name="DefaultApps" Content="打开 Windows 默认应用" Click="OpenDefaults" />
+                                                    <Button x:Name="DefaultApps" Content="逐项核对默认应用" Click="OnReviewDefaults" Style="{StaticResource Primary}" />
                                                 </WrapPanel>
                                                 <Button x:Name="LoginSettings" Visibility="Collapsed" Click="OpenLoginSettings"
                                                         HorizontalAlignment="Left" Style="{StaticResource Quiet}" Padding="0,4"

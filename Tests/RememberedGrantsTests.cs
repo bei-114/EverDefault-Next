@@ -46,6 +46,7 @@ public sealed class RememberedGrantsTests : IDisposable
         public Dictionary<string, string> Data { get; } = [];
         public int Attempts { get; private set; }
         public bool DenyWrite { get; set; }
+        public Action? AfterWrite { get; set; }
         public bool Writable { get; set; } = true;
         public bool LegacyRunning { get; set; }
         public OsFamily SystemVersion => OsFamily.Win11;
@@ -56,6 +57,7 @@ public sealed class RememberedGrantsTests : IDisposable
             Attempts++;
             if (DenyWrite || Read(target) != expected || desired.Data == null) return false;
             Data[target.Name] = desired.Data;
+            AfterWrite?.Invoke();
             return true;
         }
         public Inspection Inspect(RuleBase rule, IReadOnlyList<BaselineRecord> baselines) =>
@@ -268,6 +270,128 @@ public sealed class RememberedGrantsTests : IDisposable
         using var restart = Open(2);
         AssertInactive(restart);
         Assert.Equal(0, _env.Attempts);
+    }
+
+    [WindowsFact]
+    public void AReaderHoldingTheEpochCannotKeepAForgottenGrantAlive()
+    {
+        var first = Preference();
+        var second = Preference("Layout");
+        var version = Save(first, second);
+        _env.Data["Theme"] = _env.Data["Layout"] = "dark";
+        using (var worker = Open())
+        {
+            Apply(worker, WorkerAction.Activate, version);
+            Apply(worker, WorkerAction.ProtectRemembered, version, first.Id);
+            Apply(worker, WorkerAction.ProtectRemembered, version, second.Id);
+            // Publishing a subset must replace the epoch. A concurrent reader
+            // can prevent both that replacement and the subsequent deletion.
+            using (File.Open(Path.Combine(Root, "grant-epoch.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+                Assert.NotNull(Send(worker, WorkerAction.ForgetRule, version, first.Id).Error);
+            AssertInactive(worker);
+        }
+        _env.Data["Theme"] = _env.Data["Layout"] = "external";
+        using var restarted = Open(2);
+        AssertInactive(restarted);
+        Assert.Equal(0, _env.Attempts);
+    }
+
+    [WindowsTheory]
+    [InlineData(WorkerAction.Disarm)]
+    [InlineData(WorkerAction.ForgetRule)]
+    [InlineData(WorkerAction.Stop)]
+    [InlineData(WorkerAction.ReturnToLegacy)]
+    public void LockedSelectionAndEpochCannotReviveConsentAfterRestart(WorkerAction action)
+    {
+        var first = Preference();
+        var second = Preference("Layout");
+        var version = Save(first, second);
+        var epoch = Path.Combine(Root, "grant-epoch.json");
+        var revoked = Path.Combine(Root, "grant-revoked.json");
+        _env.Data["Theme"] = _env.Data["Layout"] = "dark";
+        using (var worker = Open())
+        {
+            Apply(worker, WorkerAction.Activate, version);
+            Apply(worker, WorkerAction.ProtectRemembered, version, first.Id);
+            Apply(worker, WorkerAction.ProtectRemembered, version, second.Id);
+            Assert.True(RememberedGrants.CanResume(Root));
+            var oldSelection = File.ReadAllBytes(Selection);
+            var oldEpoch = File.ReadAllBytes(epoch);
+            using (File.Open(Selection, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (File.Open(epoch, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Send(worker, action, version, action == WorkerAction.ForgetRule ? first.Id : Guid.Empty);
+            Assert.Equal(oldSelection, File.ReadAllBytes(Selection));
+            Assert.Equal(oldEpoch, File.ReadAllBytes(epoch));
+            Assert.True(File.Exists(revoked));
+            AssertInactive(worker);
+        }
+        _env.Data["Theme"] = "external";
+        using (var restarted = Open(2))
+        {
+            AssertInactive(restarted);
+            Assert.Equal(0, _env.Attempts);
+            // Re-authorizing one rule must not reactivate the other one.
+            Apply(restarted, WorkerAction.ProtectRemembered, version, second.Id, 2);
+            AssertOnly(restarted, second.Id);
+            Assert.False(File.Exists(revoked));
+            Assert.True(RememberedGrants.CanResume(Root));
+        }
+        _env.Data["Layout"] = "external";
+        using var final = Open(3);
+        AssertOnly(final, second.Id);
+        Assert.Equal("external", _env.Data["Theme"]);
+        Assert.Equal("dark", _env.Data["Layout"]);
+        Assert.Equal(1, _env.Attempts);
+    }
+
+    [WindowsTheory]
+    [InlineData(WorkerAction.Undo)]
+    [InlineData(WorkerAction.KeepChanges)]
+    public void ChangedUndoBatchDoesNotLeaveASessionGrantRunning(WorkerAction action)
+    {
+        var rule = Preference();
+        var version = Save(rule);
+        using var worker = Open();
+        Apply(worker, WorkerAction.Activate, version);
+        Apply(worker, WorkerAction.ProtectRemembered, version, rule.Id);
+        var journal = new RepairJournal(Root);
+        journal.Forget(Assert.Single(journal.Pending()).Target);
+        Assert.NotNull(Send(worker, action, version).Error);
+        AssertInactive(worker);
+        _env.Data["Theme"] = "external";
+        worker.Tick(Start.AddSeconds(1));
+        Assert.Equal("external", _env.Data["Theme"]);
+        Assert.Equal(1, _env.Attempts);
+    }
+
+    [WindowsFact]
+    public void DamagedJournalAfterWriteCannotRearmOrPublishConsent()
+    {
+        var rule = Preference();
+        var version = Save(rule);
+        var journal = Path.Combine(Root, "repairs.json");
+        byte[] original = [];
+        _env.AfterWrite = () =>
+        {
+            original = File.ReadAllBytes(journal);
+            File.WriteAllText(journal, "damaged");
+        };
+        using (var worker = Open())
+        {
+            Apply(worker, WorkerAction.Activate, version);
+            Assert.NotNull(Send(worker, WorkerAction.ProtectRemembered, version, rule.Id).Error);
+            Assert.True(worker.Status().Protection!.JournalFault);
+            Assert.False(Assert.Single(worker.Status().Recent).Success);
+            AssertInactive(worker);
+        }
+        // Even if the journal becomes readable again, authorization failed.
+        _env.AfterWrite = null;
+        File.WriteAllBytes(journal, original);
+        _env.Data["Theme"] = "external";
+        using var restarted = Open(2);
+        AssertInactive(restarted);
+        Assert.Equal(1, _env.Attempts);
+        Assert.Single(new RepairJournal(Root).Pending());
     }
 
     [WindowsFact]

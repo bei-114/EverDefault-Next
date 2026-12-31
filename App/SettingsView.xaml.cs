@@ -33,12 +33,16 @@ public partial class SettingsView : UserControl
         Weekly.IsChecked == true ? UpdateCadence.Weekly :
         Monthly.IsChecked == true ? UpdateCadence.Monthly : UpdateCadence.Off;
 
+    private bool LoginChanged => _shortcut != null &&
+        ((Login.IsChecked == true) != (_login != LoginKind.None) ||
+         Login.IsChecked == true && (
+             (HideLogin.IsChecked == true) != (_login == LoginKind.Current && _current.HideOnLogin) ||
+             (ResumeObservation.IsChecked == true) != (_login == LoginKind.Current && _current.ResumeObservationOnLogin)));
+
     internal bool HasChanges => _initialized && ((Dark.IsChecked == true) != _current.DarkMode ||
         (MinimizeToTray.IsChecked == true) != _current.CloseToTray ||
         (Notifications.IsChecked == true) != _current.Notifications ||
-        Cadence != _current.Updates.Cadence ||
-        (_shortcut != null && ((Login.IsChecked == true) != (_login != LoginKind.None) ||
-            Login.IsChecked == true && (HideLogin.IsChecked == true) != (_login == LoginKind.Current && _current.HideOnLogin))));
+        Cadence != _current.Updates.Cadence || LoginChanged);
 
     private void OnEdited(object sender, RoutedEventArgs e)
     {
@@ -109,9 +113,10 @@ public partial class SettingsView : UserControl
             Login.IsChecked = _login != LoginKind.None;
             Login.IsEnabled = true;
             HideLogin.IsChecked = _login == LoginKind.Current && _current.HideOnLogin;
+            ResumeObservation.IsChecked = _login == LoginKind.Current && _current.ResumeObservationOnLogin;
             LoginStatus.Text = _login switch
             {
-                LoginKind.Legacy => "请保存设置并确认升级旧版快捷方式，才能在登录时自动恢复保护。",
+                LoginKind.Legacy => "请保存设置并确认升级旧版快捷方式，才能在登录时自动恢复观察或保护。",
                 LoginKind.Current => "已添加快捷方式。Windows 仍可单独禁用启动项。",
                 _ => "未添加快捷方式。变更前会再次请求确认。"
             };
@@ -119,6 +124,7 @@ public partial class SettingsView : UserControl
         catch (Exception)
         {
             _shortcut = null;
+            Login.IsChecked = HideLogin.IsChecked = ResumeObservation.IsChecked = false;
             Login.IsEnabled = false;
             LoginStatus.Text = "无法确认快捷方式归属或当前环境不支持此项。保留现状。";
         }
@@ -130,8 +136,8 @@ public partial class SettingsView : UserControl
     {
         bool enable = Login.IsChecked == true;
         bool hide = _shortcut == null ? _current.HideOnLogin : enable && HideLogin.IsChecked == true;
-        bool change = _shortcut != null && (enable != (_login != LoginKind.None) ||
-            enable && (hide != _current.HideOnLogin || _login == LoginKind.Legacy));
+        bool observe = _shortcut == null ? _current.ResumeObservationOnLogin : enable && ResumeObservation.IsChecked == true;
+        bool change = LoginChanged || (_shortcut != null && enable && _login == LoginKind.Legacy);
         if (change)
         {
             var message = !enable ? "从当前用户的启动文件夹移除 EverDefault Next 快捷方式？\n下次登录不再自动启动，已记住的授权仍保留。"
@@ -139,9 +145,11 @@ public partial class SettingsView : UserControl
                 {
                     LoginKind.None => "在当前用户的启动文件夹创建 EverDefault Next 快捷方式？",
                     LoginKind.Legacy => "将当前用户的旧版快捷方式升级为可识别登录启动的快捷方式？",
-                    _ => "更改登录时的窗口显示方式？"
+                    _ => "更改登录时的启动设置？"
                 }) + (hide ? "\n下次登录将仅显示托盘图标，可点击图标打开主窗口。" : "\n下次登录将显示主窗口。") +
-                "\n登录时仅自动恢复已明确选择「记住授权」的规则。";
+                (observe ? "\n即使没有记住授权，也会恢复上次已启用的实时和定时观察，不会新增写入权限。"
+                         : "\n没有已记住的授权时只打开桌面端。") +
+                "\n仅明确选择「记住授权」的规则可恢复主动保护。";
             if (MessageBox.Show(Window.GetWindow(this), message + "\n\n" + _shortcut!.Executable, "确认更改登录启动",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
@@ -155,6 +163,7 @@ public partial class SettingsView : UserControl
             CloseToTray = MinimizeToTray.IsChecked == true,
             Notifications = Notifications.IsChecked == true,
             HideOnLogin = hide,
+            ResumeObservationOnLogin = observe,
             Updates = updates
         };
         try { next.Save(); }
@@ -170,9 +179,9 @@ public partial class SettingsView : UserControl
             try { _shortcut!.Apply(_login, enable); }
             catch (Exception)
             {
-                if (next.HideOnLogin && !HasCurrentLoginShortcut())
+                if ((next.HideOnLogin || next.ResumeObservationOnLogin) && !HasCurrentLoginShortcut())
                 {
-                    next = next with { HideOnLogin = false };
+                    next = next with { HideOnLogin = false, ResumeObservationOnLogin = false };
                     try { next.Save(); }
                     catch (Exception) { next = NextPreferences.Load(); }
                 }

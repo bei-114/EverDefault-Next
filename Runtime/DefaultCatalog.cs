@@ -75,8 +75,8 @@ public static class DefaultCatalog
         const int user = 2, effective = 1; // AL_USER 和 AL_EFFECTIVE
         int type = target.StartsWith('.') ? 0 : 1; // AT_FILEEXTENSION 或 AT_URLPROTOCOL
         var saved = Read(user);
-        // 没有明确选择时，系统回退不能单独算作匹配。
-        return new(saved, saved == null ? null : Read(effective));
+        // 即使用户未指定，也显示 Shell 的实际结果。仅有系统回退仍不能算作匹配。
+        return new(saved, Read(effective));
 
         string? Read(int level)
         {
@@ -146,9 +146,9 @@ public static class DefaultCatalog
         return new(items.AsReadOnly(), missing, unavailable);
     }
 
-    private static bool ValidId(string id)
+    internal static bool ValidId(string id)
     {
-        if (id.Length > 255 || id != id.Trim() || id.Any(char.IsControl) ||
+        if (string.IsNullOrWhiteSpace(id) || id.Length > 255 || id != id.Trim() || id.Any(char.IsControl) ||
             id.IndexOfAny(['"', ':', '/', '*', '?', '%', '|', '<', '>']) >= 0)
             return false;
         // Windows 也可能返回 Applications\程序名.exe 形式的标识。只把它当作数据。

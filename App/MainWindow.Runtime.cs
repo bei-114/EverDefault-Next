@@ -77,7 +77,7 @@ public partial class MainWindow
         ViewVersion.IsEnabled = ExportVersion.IsEnabled = Selected != null;
     }
 
-    private void Display(WorkerStatus? state)
+    private void Display(WorkerStatus? state, bool atLogin = false)
     {
         var previous = _worker;
         _worker = state;
@@ -103,7 +103,7 @@ public partial class MainWindow
         UpdateProtection(state);
         ShowPause();
         SetItemControls(Rules.SelectedItem as RulePreview);
-        ShowOverview(previous, state);
+        ShowOverview(previous, state, atLogin);
         SetControls();
     }
 
@@ -259,13 +259,13 @@ public partial class MainWindow
         _child.EnableRaisingEvents = true;
     }
 
-    private async Task StartBackgroundAsync()
+    private async Task StartBackgroundAsync(bool atLogin = false)
     {
         _epoch++;
         await RunAsync("正在启动观察进程…", ConnectBackground, result =>
         {
             TrackChild(result.child);
-            Display(result.state);
+            Display(result.state, atLogin);
             Status.Text = result.state.Notice ?? "后台已连接。";
         });
     }

@@ -82,14 +82,11 @@ public static class RegistryInspector
         int different = 0, unknown = 0, denied = 0;
         foreach (var target in targets)
         {
-            try
-            {
-                var choice = query(target.Association!);
-                if (!choice.Confirmed || !string.Equals(choice.Saved, target.ProgId, StringComparison.OrdinalIgnoreCase))
-                    different++;
-            }
-            catch (UnauthorizedAccessException) { denied++; }
-            catch (Exception ex) when (ex is COMException or InvalidDataException) { unknown++; }
+            // Keep per-format values in memory only. The journal receives counts.
+            var result = AssociationResult.Check(new(target.Association!, target.ProgId!, "", false), query);
+            if (result.State == AssociationState.Denied) denied++;
+            else if (result.State == AssociationState.Unknown) unknown++;
+            else if (!result.Matches) different++;
         }
 
         if (unknown + denied > 0)
@@ -162,9 +159,7 @@ public static class RegistryInspector
             foreach (var raw in app.Extensions ?? [])
             {
                 var ext = DefaultAppRule.NormalizeExtension(raw);
-                if (!ValidPart(ext) || ext.Length < 2 || ext[1] == '.' || ext[^1] == '.' ||
-                    ext.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) ||
-                    ext.IndexOfAny([':', '=', '<', '>', '|', '"', '%']) >= 0) return [];
+                if (!AssociationFormat.IsExtension(ext)) return [];
                 var subkey = $@"{extensions}\{ext}\UserChoice";
                 if (!seen.Add(subkey)) continue;
                 var progId = app.ProgIdMap != null && app.ProgIdMap.TryGetValue(ext, out var mapped)
@@ -175,8 +170,7 @@ public static class RegistryInspector
             foreach (var raw in app.Protocols ?? [])
             {
                 var protocol = DefaultAppRule.NormalizeProtocol(raw);
-                if (!ValidPart(protocol) || !Uri.CheckSchemeName(protocol) ||
-                    raw.Trim().EndsWith("::", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(protocolId)) return [];
+                if (!AssociationFormat.IsProtocol(protocol, raw) || string.IsNullOrWhiteSpace(protocolId)) return [];
                 var subkey = $@"{protocols}\{protocol}\UserChoice";
                 if (seen.Add(subkey))
                     targets.Add(new(new RegPath(RegistryHiveRoot.CurrentUser, subkey), protocolId, protocol));

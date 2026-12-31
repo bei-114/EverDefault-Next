@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Unicode;
@@ -93,7 +93,7 @@ public partial class MainWindow
         ProtectRule.Visibility = continuous && !armed ? Visibility.Visible : Visibility.Collapsed;
         var reason = rule switch
         {
-            DefaultAppRule => Live ? "改完后点击上方「立即检查」。" : "点击上方「启用观察」即可开始。",
+            DefaultAppRule => "逐项查看当前生效的应用，打开 Windows 设置改回后，返回这里自动复查。",
             NameSpaceRule => Live ? "" : "点击上方「启用观察」即可开始。",
             _ when !restore => "当前只记录变化。要恢复普通偏好，点「编辑」选择还原并确认目标。",
             _ when row.State is ReviewState.Paused or ReviewState.Conflict or ReviewState.Blocked or ReviewState.Disabled
@@ -321,7 +321,23 @@ public partial class MainWindow
 
     private void OpenDefaults(object sender, RoutedEventArgs args)
     {
-        try { Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true }); }
+        try { AssociationPage.OpenSettings(DefaultSettingsLink.General); }
         catch (Exception) { Status.Text = "请从 Windows 设置打开“应用 → 默认应用”。"; }
+    }
+
+    private async void OnReviewDefaults(object sender, RoutedEventArgs args)
+    {
+        if (_busy || Editing || _report == null) return;
+        var snapshot = _report;
+        AssociationReview? review = null;
+        await RunAsync("正在整理关联…", () => new AssociationReview(snapshot), result =>
+        {
+            review = result;
+            Status.Text = result.Goals.Count == 0
+                ? "没有可核对的关联。请检查规则是否已启用、暂停、配置无效或存在冲突。"
+                : $"当前规则库有 {result.Goals.Count} 项可核对的关联。";
+        });
+        if (review != null && review.Goals.Count > 0 && !_closed && _report == snapshot)
+            await PresentForm(new AssociationPage(review));
     }
 }

@@ -44,12 +44,17 @@ public partial class MainWindow
         Activate();
     }
 
-    private void ShowFromTray()
+    private async void ShowFromTray()
     {
         if (_closed) return;
         Reopen();
         if (_notificationTarget is not Guid target || _busy || Editing) return;
         _notificationTarget = null;
+        // Login can start hidden without ever opening a library. Follow the
+        // alert to the running version, never to a newer unactivated draft.
+        if (_report == null && _worker?.Version is string version)
+            await OpenEdition(version);
+        if (_closed || Editing) return;
         if (Live && SourceRule(target) != null) SelectRule(target);
         else RuntimeTab.IsChecked = true;
     }
@@ -64,7 +69,15 @@ public partial class MainWindow
             UpdateAvailable.Visibility = Visibility.Collapsed;
     }
 
-    private void ShowOverview(WorkerStatus? previous, WorkerStatus? state)
+    internal static long NotificationBaseline(WorkerStatus? previous, WorkerStatus state, long notified, bool atLogin)
+    {
+        // An ordinary reconnect must not repeat the worker's history. A newly
+        // started login worker may already have checked the first few rules.
+        if (atLogin && previous == null) return 0;
+        return state.Version != previous?.Version || state.AlertSequence < notified ? state.AlertSequence : notified;
+    }
+
+    private void ShowOverview(WorkerStatus? previous, WorkerStatus? state, bool atLogin)
     {
         if (state?.Version == null)
         {
@@ -75,11 +88,8 @@ public partial class MainWindow
         var recent = state.Recent.FirstOrDefault();
         var last = recent == null ? "" : "    ·    最近检查 " + recent.CheckedUtc.ToLocalTime().ToString("HH:mm:ss");
         HomeSummary.Text = $"{SideMode.Text}    ·    {state.Rules} 条规则    ·    已检查 {state.Checks} 次{last}";
-        if (state.Version != previous?.Version || state.AlertSequence < _notified)
-        {
-            _notificationTarget = null;
-            _notified = state.AlertSequence;
-        }
+        if (state.Version != previous?.Version || state.AlertSequence < _notified) _notificationTarget = null;
+        _notified = NotificationBaseline(previous, state, _notified, atLogin);
         if (!_preferences.Notifications || _tray == null) { _notified = state.AlertSequence; return; }
         if (state.AlertSequence == _notified || state.LastAlert is not { } notification ||
             DateTime.UtcNow - _lastNotification < TimeSpan.FromSeconds(15)) return;
@@ -143,6 +153,8 @@ public partial class MainWindow
             new("资源管理器入口 · 扫描、移除和恢复", () => OnExplorer(this, args)),
             new("Windows 默认应用设置", () => OpenDefaults(this, args))
         };
+        if (ReviewDefaults.Visibility == Visibility.Visible && _report != null)
+            choices.Add(new("核对默认应用与导出策略", () => OnReviewDefaults(this, args)));
         if (_worker?.Version != null)
         {
             choices.Add(new("查看活动版本", () => OpenActiveRules(this, args)));

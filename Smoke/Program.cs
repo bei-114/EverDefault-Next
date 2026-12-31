@@ -251,9 +251,51 @@ internal static class Program
             Protection = observed.Protection! with { Armed = [], Pending = 0 },
             Recent = [new(DateTime.UtcNow, appRule.Id, appRule.Name, true, false, "仅观察。当前选择已失效。")] };
         window.ShowRuntime(mailStatus with { Revision = Guid.NewGuid() }, [observed.Version!]);
+        var loginAlert = mailStatus with { AlertSequence = 2, LastAlert = mailStatus.Recent[0] };
+        Check(MainWindow.NotificationBaseline(null, loginAlert, 0, true) == 0 &&
+            MainWindow.NotificationBaseline(null, loginAlert, 0, false) == 2 &&
+            MainWindow.NotificationBaseline(loginAlert, loginAlert, 2, false) == 2,
+            "login alerts are delivered even on the first status without replay on reconnect");
         Check((string)Control<RadioButton>("AttentionFilter").Content == "1" &&
             Control<TextBlock>("LastCheck").Text.Contains("发现差异"), "live mismatch visible");
         Render("association");
+        Check(Control<Button>("ReviewDefaults").Visibility == Visibility.Visible, "open association review from library");
+        var plan = new AssociationReview(Preview.Analyze(RuleBook.New() with { Rules = [
+            new DefaultAppRule { Name = "图像", AppName = "照片查看器", Extensions = [".jpg", ".png", ".webp"], ProgId = "Demo.Photos" },
+            new DefaultAppRule { Name = "视频", AppName = "视频播放器", Extensions = [".mkv", ".mp4"], ProgId = "Demo.Video" },
+            new DefaultAppRule { Name = "网页", AppName = "示例浏览器", Protocols = ["http", "https"], ProtocolProgId = "Demo.Browser" },
+            new DefaultAppRule { Name = "邮件", AppName = "邮件应用", Protocols = ["mailto"], ProtocolProgId = "Demo.Mail" }
+        ] }));
+        var page = new AssociationPage(plan);
+        var reviewing = window.PresentForm(page);
+        var sample = plan.Goals.Select(g => g.Target switch
+        {
+            ".jpg" => new AssociationResult(g, AssociationState.Changed, "Demo.Editor", "Demo.Editor"),
+            ".mp4" => new(g, AssociationState.Missing, null, "System.Player"),
+            "https" => new(g, AssociationState.Ineffective, g.Expected, "Other.Browser"),
+            "mailto" => new(g, AssociationState.Denied, null, null),
+            _ => new(g, AssociationState.Match, g.Expected, g.Expected)
+        }).ToArray();
+        page.ShowResults(sample);
+        var formats = (ListBox)page.FindName("List");
+        var formatSearch = (TextBox)page.FindName("Search");
+        Check(formats.Items.Count == 8 && ((Button)page.FindName("Export")).IsEnabled &&
+            (string)((RadioButton)page.FindName("Matched")).Content == "4", "association counts and policy availability");
+        Render("associations", 1100, 750);
+        ((RadioButton)page.FindName("Different")).IsChecked = true;
+        Check(formats.Items.Count == 3, "changed, missing and ineffective");
+        formatSearch.Text = "OTHER.brow";
+        Check(formats.Items.Count == 1, "search effective application ID");
+        page.ShowResults(plan.Goals.Select(g => new AssociationResult(g, AssociationState.Match, g.Expected, g.Expected)).ToArray());
+        formatSearch.Clear();
+        Check(formats.Items.Count == 0, "return from Settings clears resolved items");
+        ((RadioButton)page.FindName("All")).IsChecked = true;
+        Check(formats.Items.Count == 8 && (string)((RadioButton)page.FindName("Matched")).Content == "8",
+            "recheck updates matching count");
+        Render("associations-small", 900, 560);
+        ((Button)page.FindName("Back")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(reviewing.IsCompleted && !reviewing.Result, "return to library");
+        Console.WriteLine("Association review, status filters, search, XML availability and refreshed results passed.");
         window.ShowRuntime(mailStatus with { Recent = [], Checks = mailStatus.Checks + 1 }, [observed.Version!]);
         Check((string)Control<RadioButton>("AttentionFilter").Content == "0", "resolved mismatch clears");
         foreach (var changed in new[] { observed with { Version = "unseen" }, observed with { Paused = true },

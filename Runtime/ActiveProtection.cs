@@ -139,6 +139,15 @@ internal sealed class ActiveProtection
 
     private Inspection Repair(string version, RuleBase rule, ProtectionPlan plan, DateTime now)
     {
+        var result = RepairValues(version, rule, plan, now);
+        // A successful value readback is not sufficient if the undo journal
+        // failed its final check. Never let Apply re-arm a rule in that case.
+        Refresh();
+        return _journalFault ? new(false, null, _message!) : result;
+    }
+
+    private Inspection RepairValues(string version, RuleBase rule, ProtectionPlan plan, DateTime now)
+    {
         var writes = 0;
         try
         {
@@ -190,11 +199,13 @@ internal sealed class ActiveProtection
             _message = $"修复中止，已核实 {writes} 项。请复查权限、并发变化和撤销记录。本条保护已停止。";
             return new(false, null, _message);
         }
-        finally { Refresh(); }
     }
 
     public void Resolve(string? version, bool undo)
     {
+        // The worker already validated the request revision and journal
+        // version. End the live grants even if the on-disk batch changed.
+        Disarm();
         var previous = _pending;
         Refresh();
         if (_journalFault || _pending.Count == 0 || version != _pending[0].Version ||
@@ -204,7 +215,6 @@ internal sealed class ActiveProtection
         // Keeping the changes destroys the undo record. Require the same user
         // and ownership checks as an undo, even though no value is replaced.
         Writer();
-        Disarm();
         int completed = 0;
         try
         {

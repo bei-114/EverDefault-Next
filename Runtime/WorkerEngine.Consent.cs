@@ -60,7 +60,10 @@ public sealed partial class WorkerEngine
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _protection.Disarm();
-            InvalidateGrants();
+            // Publishing a subset can fail before the previous epoch was
+            // replaced. Revoke both records so a locked epoch cannot bring a
+            // forgotten rule back when the worker restarts.
+            ClearConsent(force: true);
             throw new InvalidOperationException("无法保存授权，已停止保护。已执行的修复仍可从撤销记录核对。", ex);
         }
     }
@@ -75,9 +78,9 @@ public sealed partial class WorkerEngine
         }
     }
 
-    private void ClearConsent()
+    private void ClearConsent(bool force = false)
     {
-        if (_remembered.Length == 0) return;
+        if (!force && _remembered.Length == 0) return;
         _notice = null;
         InvalidateGrants();
         try { _journal.Select(_active?.Version, _active?.UserPaused ?? false, _overrides); }

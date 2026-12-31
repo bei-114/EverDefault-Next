@@ -140,6 +140,8 @@ public partial class MainWindow : Window
 
     private void SetRows(ReviewReport report)
     {
+        ReviewDefaults.Visibility = report.Data.Rules.Any(r => r is EverDefault.Core.Model.DefaultAppRule)
+            ? Visibility.Visible : Visibility.Collapsed;
         AllFilter.Content = report.Rows.Count.ToString();
         UpdateDifferences();
         AttentionFilter.ToolTip = Live ? "配置问题和最近 60 次检查中仍有差异、未确认或失败的规则" : "已阻止、有冲突或需复核的规则";
@@ -355,7 +357,8 @@ public partial class MainWindow : Window
             e.Cancel = true;
             Hide();
         }
-        else if ((Editing || SettingsPage.HasChanges) && !Confirm("窗口中有未完成的操作。放弃未保存的修改并退出？"))
+        else if (((Editing && FormHost.Content is not AssociationPage) || SettingsPage.HasChanges)
+            && !Confirm("窗口中有未完成的操作。放弃未保存的修改并退出？"))
         {
             e.Cancel = true;
             _exit = false;

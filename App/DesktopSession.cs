@@ -44,9 +44,9 @@ public sealed class DesktopSession : IDisposable
         }
     }
 
-    internal static bool CanResume(string root, bool standardUser, bool legacyRunning, Func<string, bool> hasGrants)
+    internal static bool CanResume(string root, bool standardUser, bool legacyRunning, Func<string, bool> eligible)
     {
-        if (!standardUser || legacyRunning || !hasGrants(root)) return false;
+        if (!standardUser || legacyRunning || !eligible(root)) return false;
         // A slow worker may already hold the lease before its pipe is ready.
         // Never create the profile or its lock to perform this read-only probe.
         try
