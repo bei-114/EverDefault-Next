@@ -57,6 +57,16 @@ internal static class DesktopRecoveryChecks
         Check(polling.RestartDelay == null && Background(), "status replies cannot reset the restart limit");
         polling.ResetRestarts();
         Check(polling.RestartDelay == TimeSpan.FromSeconds(1), "new launch resets restart limit");
+        polling.ReportLoginBlock("2.x conflict");
+        polling.Missed();
+        Check(polling.LoginBlock?.Contains("2.x conflict") == true, "offline status preserves login refusal");
+        polling.Received();
+        Check(polling.LoginBlock == null, "successful connection clears login refusal");
+        int sent = 0;
+        var cursor = new AlertCursor();
+        for (int i = 0; i < 3; i++)
+            cursor.ReportBlock(null, true, true, () => ++sent > 0, loginBlocked: true);
+        Check(sent == 1, "login refusal is only announced once");
     }
 
     public static void Run(MainWindow window)

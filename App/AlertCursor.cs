@@ -10,10 +10,11 @@ internal sealed class AlertCursor
 
     // A blocked worker stays connected and may publish other revisions.
     // Reset only after an explicit non-blocked status, not a pipe timeout.
-    public void ReportBlock(WorkerStatus? state, bool enabled, bool ready, Func<bool> deliver)
+    public void ReportBlock(WorkerStatus? state, bool enabled, bool ready, Func<bool> deliver,
+        bool loginBlocked = false)
     {
-        if (state == null) return;
-        if (!state.ScopeBlocked || state.Version != null) _reportedBlock = false;
+        if (state == null && !loginBlocked) return;
+        if (state != null && (!state.ScopeBlocked || state.Version != null)) _reportedBlock = false;
         else if (!enabled) _reportedBlock = true;
         else if (!_reportedBlock && ready) _reportedBlock = deliver();
     }

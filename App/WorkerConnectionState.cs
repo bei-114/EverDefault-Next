@@ -11,6 +11,9 @@ internal sealed class WorkerConnectionState
     private bool _stopped;
 
     public int Generation { get; private set; }
+    public string? LoginBlock { get; private set; }
+
+    public void ReportLoginBlock(string reason) => LoginBlock = "登录时未能恢复保护或观察。 " + reason;
     public bool Probing => _probe != null;
 
     public int BeginCommand() => ++Generation;
@@ -39,6 +42,7 @@ internal sealed class WorkerConnectionState
 
     public void Received(bool stopped = false)
     {
+        LoginBlock = null;
         _stopped = stopped;
         _remaining = stopped ? 0 : 4; // Next scheduled request plus three retries.
     }

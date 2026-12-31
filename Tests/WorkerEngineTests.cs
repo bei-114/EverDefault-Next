@@ -146,6 +146,30 @@ public sealed class WorkerEngineTests : IDisposable
         Assert.True(_environment.Feeds.Last().Closed);
     }
 
+    [Fact]
+    public void SplitHidesPreviouslyCheckedDefaultsFromLiveStatus()
+    {
+        var folder = Path.Combine(_temp, "old");
+        WriteLegacy(folder);
+        _environment.SplitFolder = folder;
+        var data = new HandoverStore(Root).Load(Capture());
+        var pref = data.Rules.Single();
+        var apps = LegacyReader.Read(folder).Rules;
+        var version = new EditionWriter(Root).Save(data with { Rules = [pref, .. apps] });
+        var journal = new RuntimeJournal(Root);
+        journal.Save(new Progress(1, version, [], 2, [
+            new(At(0), apps[0].Id, "Former alert", true, false, "changed"),
+            new(At(0), pref.Id, "Preference", true, true, "ok")
+        ]));
+        using var worker = Open();
+        var state = Apply(worker, WorkerAction.Activate, 0, version);
+        Assert.Equal(7, state.Rules);
+        Assert.Equal(6, state.ExcludedDefaults);
+        Assert.Equal(pref.Id, Assert.Single(state.Recent).RuleId);
+        Assert.Empty(state.UnresolvedRules!);
+        Assert.Null(state.LastAlert);
+    }
+
     internal static string WriteLegacy(string folder)
     {
         Directory.CreateDirectory(folder);

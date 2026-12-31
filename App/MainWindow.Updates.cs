@@ -35,14 +35,23 @@ public partial class MainWindow
             var status = await Send(new(WorkerAction.Status));
             if (StillIdle()) Display(status);
         }
-        Task<bool> Eligible() => Task.Run(() =>
+        async Task<bool> Eligible()
         {
-            var environment = EntryPoint.UserEnvironment();
-            var scope = environment.Scope;
-            return DesktopSession.CanResume(WindowsEnvironment.Root, environment.Values != null,
-                scope.BlockReason != null, root => RememberedGrants.CanResumeAtLogin(
-                    root, observe, environment.SystemVersion, scope.SplitDefaults, scope.ScopeRevision));
-        });
+            var decision = await Task.Run(() =>
+            {
+                var environment = EntryPoint.UserEnvironment();
+                var scope = environment.Scope;
+                return DesktopSession.DecideLogin(WindowsEnvironment.Root, environment.Values != null, scope,
+                    root => RememberedGrants.CanResumeAtLogin(root, observe, environment.SystemVersion,
+                        scope.SplitDefaults, scope.ScopeRevision));
+            });
+            if (StillIdle() && decision.BlockReason is { } reason)
+            {
+                _connection.ReportLoginBlock(reason);
+                Display(null);
+            }
+            return decision.Start;
+        }
 
         try
         {

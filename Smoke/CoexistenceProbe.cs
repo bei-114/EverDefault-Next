@@ -224,5 +224,4 @@ internal static class CoexistenceProbe
         return result.Error == null && result.Status != null ? result.Status :
             throw new InvalidOperationException(request.Action + ": " + result.Error);
     }
-
 }

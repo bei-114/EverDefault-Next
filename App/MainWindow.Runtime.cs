@@ -103,8 +103,8 @@ public partial class MainWindow
               $"监听 {state.Watchers} 个键   ·   定期补查 {state.Fallback} 项";
         if (state?.SplitDefaults == true)
             WorkerMetrics.Text += $"\nNext 跳过 {state.ExcludedDefaults} 条默认应用规则，仅支持手动核对关联。";
-        WorkerNotice.Text = state?.Notice;
-        WorkerNotice.Visibility = string.IsNullOrEmpty(state?.Notice) ? Visibility.Collapsed : Visibility.Visible;
+        WorkerNotice.Text = state?.Notice ?? _connection.LoginBlock;
+        WorkerNotice.Visibility = string.IsNullOrEmpty(WorkerNotice.Text) ? Visibility.Collapsed : Visibility.Visible;
         if (previous?.Revision != state?.Revision || previous?.Checks != state?.Checks)
             Events.ItemsSource = state?.Recent;
         NoEvents.Visibility = state?.Recent.Count > 0 ? Visibility.Collapsed : Visibility.Visible;

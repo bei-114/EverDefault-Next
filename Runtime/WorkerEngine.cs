@@ -87,19 +87,7 @@ public sealed partial class WorkerEngine : IDisposable
             throw new NoSplitTargetsException();
         if (data.Settings?.MonitoringEnabled != true)
             throw new InvalidOperationException("该版本已关闭观察。请在规则库中开启观察并启用新版本。");
-        // Apply the session overlay to a freshly verified copy. A past time
-        // explicitly cancels an imported deadline without altering the archive.
-        if (overrides != null)
-        {
-            if (overrides.Global is { } until) data.Settings.PauseUntilUtc = until;
-            var targets = data.Rules.ToDictionary(r => r.Id);
-            foreach (var (id, deadline) in overrides.Rules)
-            {
-                if (!targets.TryGetValue(id, out var rule))
-                    throw new InvalidOperationException("暂停的规则不在当前版本中。");
-                rule.PausedUntilUtc = deadline;
-            }
-        }
+        ObservationPlan.ApplyPauses(data, overrides);
         _active?.Flush(_journal);
         var progress = _journal.ReadProgress(version);
         var candidate = new ObservationSession(version, data, progress, _environment, paused, now, _protection, _activity,

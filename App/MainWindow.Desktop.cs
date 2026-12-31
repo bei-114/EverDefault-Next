@@ -60,7 +60,7 @@ public partial class MainWindow
         if (_closed) return;
         Reopen();
         if (_busy || Editing) return;
-        if (_worker is { Version: null, ScopeBlocked: true })
+        if (_worker is { Version: null, ScopeBlocked: true } || _connection.LoginBlock != null)
         {
             RuntimeTab.IsChecked = true;
             return;
@@ -94,8 +94,10 @@ public partial class MainWindow
         bool enabled = _preferences.Notifications;
         if (enabled) EnsureTray();
         bool ready = enabled && DateTime.UtcNow >= _retryTrayUtc && _tray?.IsAvailable == true;
-        _alerts.ReportBlock(state, enabled, ready, () =>
-            TryNotify("观察和保护已停止。请核对 2.x 规则和分工设置。点击查看原因。"));
+        _alerts.ReportBlock(state, enabled, ready, () => TryNotify(_connection.LoginBlock != null
+            ? "登录时未恢复。请点击查看分工设置或规则冲突。"
+            : "观察和保护已停止。请核对 2.x 规则和分工设置。点击查看原因。"),
+            loginBlocked: _connection.LoginBlock != null);
         var (clear, delta) = _alerts.Read(state, atLogin && previous == null,
             enabled, ready && DateTime.UtcNow - _lastNotification >= TimeSpan.FromSeconds(15), NotifyRule);
         if (clear) _notificationTarget = null;
@@ -103,7 +105,7 @@ public partial class MainWindow
         {
             HomeSummary.Text = state is { ScopeBlocked: true }
                 ? "观察和保护已停止   ·   " + (state.Notice ?? "请检查 2.x 规则和分工设置。")
-                : state?.Notice ?? "从这里添加规则，保存后可在规则库直接启用观察或保护。";
+                : state?.Notice ?? _connection.LoginBlock ?? "从这里添加规则，保存后可在规则库直接启用观察或保护。";
             return;
         }
         var recent = state.Recent.FirstOrDefault();

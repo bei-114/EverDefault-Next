@@ -263,7 +263,7 @@ internal static class WorkerProbe
                 File.WriteAllText(theme, "light");
                 bool ShouldStart() => DesktopSession.NeedsLoginWorkerAsync(true, true,
                     () => WorkerHost.SendAsync(Pipe(token), new(WorkerAction.Status)),
-                    () => Task.FromResult(DesktopSession.CanResume(engine, true, false, RememberedGrants.CanResume)),
+                    () => Task.FromResult(DesktopSession.DecideLogin(engine, true, default, RememberedGrants.CanResume).Start),
                     () => true).GetAwaiter().GetResult();
                 if (!ShouldStart()) throw new InvalidOperationException("Login did not request a worker.");
                 using var next = Start();

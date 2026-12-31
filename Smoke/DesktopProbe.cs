@@ -87,8 +87,9 @@ internal static class DesktopProbe
         if (NextPreferences.Load(profile) != on)
             throw new InvalidOperationException("Observation opt-in was not saved.");
 
-        bool Eligible(bool standard = true, bool legacy = false) => DesktopSession.CanResume(root, standard, legacy,
-            path => RememberedGrants.CanResumeAtLogin(path, NextPreferences.Load(profile).ResumeObservationOnLogin, OsFamily.Win11));
+        bool Eligible(bool standard = true, bool legacy = false) => DesktopSession.DecideLogin(root, standard,
+            legacy ? WorkerScope.Conflict : default, path => RememberedGrants.CanResumeAtLogin(
+                path, NextPreferences.Load(profile).ResumeObservationOnLogin, OsFamily.Win11)).Start;
         if (Eligible() || Directory.Exists(root))
             throw new InvalidOperationException("A login probe must not create a profile.");
 
@@ -186,20 +187,22 @@ internal static class DesktopProbe
             throw new InvalidOperationException("Started despite a concurrent manual command.");
 
         var root = Path.Combine(directory, "login-probe");
-        if (DesktopSession.CanResume(root, true, false, RememberedGrants.CanResume) || Directory.Exists(root))
+        if (DesktopSession.DecideLogin(root, true, default, RememberedGrants.CanResume).Start || Directory.Exists(root))
             throw new InvalidOperationException("A clean login must not initialize a runtime profile.");
         Directory.CreateDirectory(root);
         var path = Path.Combine(root, "worker.lock");
-        if (DesktopSession.CanResume(root, false, false, _ => true) ||
-            DesktopSession.CanResume(root, true, true, _ => true) ||
-            DesktopSession.CanResume(root, true, false, _ => false) || File.Exists(path))
+        var conflict = WorkerScope.Conflict;
+        if (DesktopSession.DecideLogin(root, false, default, _ => true) != default ||
+            DesktopSession.DecideLogin(root, true, conflict, _ => true) != new DesktopSession.LoginDecision(false, conflict.BlockReason) ||
+            DesktopSession.DecideLogin(root, true, conflict, _ => false) != default || File.Exists(path))
             throw new InvalidOperationException("Unexpected elevated, legacy or grant-free startup.");
         using (File.Open(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
         {
-            if (DesktopSession.CanResume(root, true, false, _ => true))
+            if (DesktopSession.DecideLogin(root, true, default, _ => true) != default ||
+                DesktopSession.DecideLogin(root, true, conflict, _ => true) != default)
                 throw new InvalidOperationException("A slow worker already holds the lease.");
         }
-        if (!DesktopSession.CanResume(root, true, false, _ => true))
+        if (!DesktopSession.DecideLogin(root, true, default, _ => true).Start)
             throw new InvalidOperationException("Released worker lease should allow an eligible login.");
         Console.WriteLine("Login restore gating, existing worker, protocol failure, races and private lease checks passed.");
     }

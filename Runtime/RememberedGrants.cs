@@ -87,27 +87,11 @@ public static class RememberedGrants
     {
         var data = new HandoverStore(root).Load(version);
         if (data.Settings is not { MonitoringEnabled: true } settings) return false;
-        // Apply the same pause overlay as the worker to this private archive copy.
-        if (overrides != null)
-        {
-            if (overrides.Global is { } until) settings.PauseUntilUtc = until;
-            var rules = data.Rules.ToDictionary(rule => rule.Id);
-            foreach (var (id, deadline) in overrides.Rules)
-            {
-                if (!rules.TryGetValue(id, out var rule)) return false;
-                rule.PausedUntilUtc = deadline;
-            }
-        }
+        ObservationPlan.ApplyPauses(data, overrides);
         var now = DateTime.UtcNow;
         if (settings.PauseUntilUtc > now) return false;
-        var os = settings.OsOverride is OsFamily.Win7 or OsFamily.Win8 or OsFamily.Win10 or OsFamily.Win11
-            ? settings.OsOverride : system;
-        var rows = PreviewEngine.Analyze(data, now, os);
-        for (int i = 0; i < rows.Count; i++)
-            if (!(splitDefaults && data.Rules[i] is DefaultAppRule) &&
-                rows[i].State is ReviewState.Ready or ReviewState.Review &&
-                data.Rules[i].Mode is RuleMode.Monitor or RuleMode.Schedule)
-                return true;
-        return false;
+        var owned = ObservationPlan.Owned(data, splitDefaults);
+        return ObservationPlan.Candidates(owned, now, system, includePaused: false)
+            .Any(rule => rule.Mode is RuleMode.Monitor or RuleMode.Schedule);
     }
 }

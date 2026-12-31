@@ -57,9 +57,18 @@ public sealed class DesktopSession : IDisposable
         return false;
     }
 
-    internal static bool CanResume(string root, bool standardUser, bool legacyRunning, Func<string, bool> eligible)
+    internal readonly record struct LoginDecision(bool Start, string? BlockReason);
+
+    // Only explain a scope refusal when this profile would otherwise start.
+    // An absent selection, manual stop or existing lease needs no warning.
+    internal static LoginDecision DecideLogin(string root, bool standardUser, WorkerScope scope, Func<string, bool> eligible)
     {
-        if (!standardUser || legacyRunning || !eligible(root)) return false;
+        if (!standardUser || !eligible(root) || !LeaseAvailable(root)) return default;
+        return new(scope.BlockReason == null, scope.BlockReason);
+    }
+
+    private static bool LeaseAvailable(string root)
+    {
         // A slow worker may already hold the lease before its pipe is ready.
         // Never create the profile or its lock to perform this read-only probe.
         try
