@@ -26,6 +26,7 @@ public sealed record WorkerStatus(Guid Revision, string? Version, string Mode, b
     // rules even after their checks have left the 60-entry display history.
     public Guid[]? UnresolvedRules { get; init; }
     public bool SplitDefaults { get; init; }
+    public bool ScopeBlocked { get; init; }
     public int ExcludedDefaults { get; init; }
 
     // Scope of AlertSequence. A missing ID means an older worker whose

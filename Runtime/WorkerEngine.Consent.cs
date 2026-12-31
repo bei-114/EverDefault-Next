@@ -23,7 +23,7 @@ public sealed partial class WorkerEngine
         }
         try
         {
-            var next = RememberedGrants.Seal(_root, _active.Version, _overrides, ids);
+            var next = RememberedGrants.Seal(_root, _active.Version, _overrides, ids, _activeScope);
             _protection.Restore(_active, ids, now);
             PublishConsent(ids, next);
             _notice = $"已恢复 {ids.Length} 条已记住的保护。";
@@ -43,7 +43,7 @@ public sealed partial class WorkerEngine
         var ids = _remembered.Append(id).Distinct().ToArray();
         // Check DPAPI availability before any new write. An existing session
         // grant is upgraded without applying the preference a second time.
-        var next = RememberedGrants.Seal(_root, session.Version, _overrides, ids);
+        var next = RememberedGrants.Seal(_root, session.Version, _overrides, ids, _activeScope);
         _protection.Enable(session, id, now, once: false);
         PublishConsent(ids, next);
         _notice = "已记住这条保护。登录后自动恢复还需在设置中开启登录启动。";
@@ -54,7 +54,7 @@ public sealed partial class WorkerEngine
         try
         {
             _journal.PublishEpoch(data.Epoch);
-            _journal.Select(_active!.Version, false, _overrides, data.Sealed);
+            _journal.Select(_active!.Version, false, _overrides, data.Sealed, _activeScope);
             _remembered = ids;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -83,7 +83,7 @@ public sealed partial class WorkerEngine
         if (!force && _remembered.Length == 0) return;
         _notice = null;
         InvalidateGrants();
-        try { _journal.Select(_active?.Version, _active?.UserPaused ?? false, _overrides); }
+        try { _journal.Select(_active?.Version, _active?.UserPaused ?? false, _overrides, scope: _activeScope); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _protection.Disarm();
@@ -99,7 +99,7 @@ public sealed partial class WorkerEngine
         if (remaining.Length == 0) { ClearConsent(); return; }
         try
         {
-            var data = RememberedGrants.Seal(_root, _active!.Version, _overrides, remaining);
+            var data = RememberedGrants.Seal(_root, _active!.Version, _overrides, remaining, _activeScope);
             PublishConsent(remaining, data);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

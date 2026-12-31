@@ -50,7 +50,9 @@ public sealed class RememberedGrantsTests : IDisposable
         public bool Writable { get; set; } = true;
         public bool LegacyRunning { get; set; }
         public string? SplitFolder { get; set; }
-        public WorkerScope Scope => WorkerScope.Inspect(LegacyRunning, SplitFolder != null, SplitFolder);
+        public Guid ScopeRevision { get; set; }
+        public WorkerScope Scope => WorkerScope.Inspect(LegacyRunning, SplitFolder != null, SplitFolder)
+            with { ScopeRevision = ScopeRevision };
         public OsFamily SystemVersion => OsFamily.Win11;
         public IValueStore? Values => Writable ? this : null;
         public ProtectedValue Read(ValueTarget target) => new(true, "String", Data.GetValueOrDefault(target.Name, "original"));
@@ -150,6 +152,47 @@ public sealed class RememberedGrantsTests : IDisposable
         AssertInactive(blocked);
         Assert.Null(blocked.Status().Version);
         Assert.Equal("changed", _env.Data["Theme"]);
+    }
+
+    [WindowsTheory]
+    [InlineData("disabled")]
+    [InlineData("switched-back")]
+    [InlineData("edited-selection")]
+    public void SavedConsentDoesNotCrossAnOfflineOwnershipChange(string change)
+    {
+        var setting = Preference();
+        var version = Save(setting);
+        _env.SplitFolder = Path.Combine(_folder, "legacy");
+        _env.ScopeRevision = Guid.NewGuid();
+        using (var first = Open())
+        {
+            Apply(first, WorkerAction.Activate, version);
+            Apply(first, WorkerAction.ProtectRemembered, version, setting.Id);
+            AssertOnly(first, setting.Id);
+        }
+        Assert.True(RememberedGrants.CanResumeAtLogin(Root, false, OsFamily.Win11, true, _env.ScopeRevision));
+        if (change == "disabled") _env.SplitFolder = null;
+        else _env.ScopeRevision = Guid.NewGuid();
+        if (change == "edited-selection")
+        {
+            // A modified plain-text selection cannot rebind the sealed consent.
+            var selected = JsonNode.Parse(File.ReadAllText(Selection))!;
+            selected["Scope"]!["ScopeRevision"] = _env.ScopeRevision;
+            File.WriteAllText(Selection, selected.ToJsonString());
+        }
+        _env.Data["Theme"] = "external";
+        int attempts = _env.Attempts;
+        Assert.False(RememberedGrants.CanResumeAtLogin(Root, true, OsFamily.Win11,
+            _env.SplitFolder != null, _env.ScopeRevision));
+        using var next = Open(5);
+        AssertInactive(next);
+        Assert.Equal(attempts, _env.Attempts);
+        Assert.Equal("external", _env.Data["Theme"]);
+        if (change != "edited-selection")
+        {
+            Assert.Null(next.Status().Version);
+            Assert.True(next.Status().ScopeBlocked);
+        }
     }
 
     [WindowsFact]

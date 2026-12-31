@@ -41,7 +41,7 @@ public partial class MainWindow
             var scope = environment.Scope;
             return DesktopSession.CanResume(WindowsEnvironment.Root, environment.Values != null,
                 scope.BlockReason != null, root => RememberedGrants.CanResumeAtLogin(
-                    root, observe, environment.SystemVersion, scope.SplitDefaults));
+                    root, observe, environment.SystemVersion, scope.SplitDefaults, scope.ScopeRevision));
         });
 
         _polling = true;

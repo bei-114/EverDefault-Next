@@ -44,7 +44,11 @@ internal static class EntryPoint
     }
 
     internal static WindowsEnvironment UserEnvironment() =>
-        new(splitDefaults: () => NextPreferences.Load().SplitDefaults);
+        new(scopeSettings: () =>
+        {
+            var settings = NextPreferences.Load();
+            return (settings.SplitDefaults, settings.ScopeRevision);
+        });
 
     internal static Task RunWorker(string mode, CancellationToken token) =>
         WorkerHost.RunAsync(WindowsEnvironment.Root, WindowsEnvironment.PipeName, mode, UserEnvironment(), token);

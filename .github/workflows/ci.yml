@@ -10,6 +10,33 @@ permissions:
   contents: read
 
 jobs:
+  coexist:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: BUGJI/EverDefault
+          ref: f2fdef5a88ff15bc178d6cd7031d4eb023120f57 # 2.1.0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build unmodified 2.1.0 user worker
+        run: dotnet build upstream/src/EverDefault.Service/EverDefault.Service.csproj -c Release
+      - name: Build Next and publish the user worker
+        run: |
+          dotnet build Smoke/Next.Smoke.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish App/Next.App.csproj -c Release -r win-x64 --self-contained true -o artifacts/pair
+      - name: Exercise both workers with six synthetic groups and an isolated preference
+        env:
+          EVERDEFAULT_RUNNER: ${{ runner.environment }}
+        run: dotnet run --project Smoke/Next.Smoke.csproj -c Release --no-build -- --verify-coexistence artifacts/pair/EverDefault.Next.exe upstream/src/EverDefault.Service/bin/Release/net48/EverDefault.Service.exe
   preview:
     runs-on: windows-latest
     timeout-minutes: 15

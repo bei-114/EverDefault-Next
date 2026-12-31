@@ -6,7 +6,8 @@ namespace EverDefault.Next;
 internal sealed record PauseOverrides(DateTime? Global, Dictionary<Guid, DateTime> Rules);
 internal sealed record Selection(int Schema, string? Version, bool Paused,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PauseOverrides? Overrides = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Grants = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Grants = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ScopeKey Scope = default);
 internal sealed record UnresolvedCheck(bool Success, bool? Matches, string? Pattern = null)
 {
     [JsonIgnore] public int? HandlerKey { get; init; }
@@ -80,8 +81,9 @@ internal sealed class RuntimeJournal(string root)
         return value;
     }
 
-    public void Select(string? version, bool paused, PauseOverrides? overrides = null, string? grants = null) =>
-        Write(SelectionFile, new Selection(1, version, paused, overrides, grants));
+    public void Select(string? version, bool paused, PauseOverrides? overrides = null, string? grants = null,
+        ScopeKey scope = default) =>
+        Write(SelectionFile, new Selection(1, version, paused, overrides, grants, scope));
 
     // A separate generation makes a stale selection unusable after revocation,
     // even when a concurrent reader prevents replacement of selection.json.

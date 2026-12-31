@@ -11,6 +11,8 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
     public bool HideOnLogin { get; init; }
     public bool ResumeObservationOnLogin { get; init; }
     public bool SplitDefaults { get; init; }
+    // Separate from Revision so theme changes and update checks leave ownership intact.
+    [JsonInclude] public Guid ScopeRevision { get; private set; }
     public UpdateSchedule Updates { get; init; } = new();
     [JsonInclude] public Guid Revision { get; private set; }
 
@@ -48,9 +50,14 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
         var path = Location(directory);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var lease = Acquire(path) ?? throw new IOException("其他窗口正在保存设置，请稍后重试。");
-        if (Load(directory).Revision != Revision)
+        var saved = Load(directory);
+        if (saved.Revision != Revision)
             throw new IOException("偏好已更改，请重新打开设置。");
-        Write(path);
+        var next = this with { ScopeRevision = saved.SplitDefaults == SplitDefaults
+            ? saved.ScopeRevision : Guid.NewGuid() };
+        next.Write(path);
+        Revision = next.Revision;
+        ScopeRevision = next.ScopeRevision;
     }
 
     // 定时器与登录会话可能重叠。只在认领或完成请求时短暂持锁，不持锁联网。

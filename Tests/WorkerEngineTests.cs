@@ -33,7 +33,8 @@ public sealed class WorkerEngineTests : IDisposable
         public Func<RuleBase, Inspection>? InspectRule { get; set; }
         public bool LegacyRunning => Unknown ? throw new IOException("unavailable") : Legacy;
         public string? SplitFolder { get; set; }
-        public WorkerScope Scope => WorkerScope.Inspect(LegacyRunning, SplitFolder != null, SplitFolder);
+        public Func<WorkerScope>? ProbeScope { get; set; }
+        public WorkerScope Scope => ProbeScope?.Invoke() ?? WorkerScope.Inspect(LegacyRunning, SplitFolder != null, SplitFolder);
         public OsFamily SystemVersion => OsFamily.Win11;
         public List<Feed> Feeds { get; } = [];
         public List<string> Calls { get; } = [];
@@ -158,6 +159,140 @@ public sealed class WorkerEngineTests : IDisposable
         }));
         File.WriteAllText(Path.Combine(folder, "rules.json"), json);
         return json;
+    }
+
+    [Theory]
+    [InlineData(null, 6)]
+    [InlineData(6, null)]
+    [InlineData(6, 7)]
+    public void ValidLegacyStartStopOrCountChangeDoesNotCancelActivation(int? before, int? after)
+    {
+        var version = Capture();
+        int probes = 0;
+        _environment.ProbeScope = () => new(true) { CheckedRuleCount = ++probes == 1 ? before : after };
+        using var worker = Open();
+        var status = Apply(worker, WorkerAction.Activate, 0, version);
+        Assert.Equal(2, probes);
+        Assert.Equal(version, status.Version);
+        Assert.True(status.SplitDefaults);
+        Assert.False(status.ScopeBlocked);
+    }
+
+    [Theory]
+    [InlineData("conflict")]
+    [InlineData("mode")]
+    [InlineData("revision")]
+    public void OwnershipMustStillMatchAtTheEndOfActivation(string reason)
+    {
+        var version = Capture();
+        int probes = 0;
+        _environment.ProbeScope = () => ++probes == 1 ? new(true) : reason switch
+        {
+            "conflict" => new(true, "2.x conflict"),
+            "mode" => new(false),
+            _ => new(true) { ScopeRevision = Guid.NewGuid() }
+        };
+        using var worker = Open();
+        Assert.NotNull(Send(worker, WorkerAction.Activate, 0, version).Error);
+        Assert.True(worker.Status().ScopeBlocked);
+        Assert.Null(worker.Status().Version);
+        Assert.True(Assert.Single(_environment.Feeds).Closed);
+        Assert.False(Apply(worker, WorkerAction.ReturnToLegacy, 5).ScopeBlocked);
+        Assert.False(Apply(worker, WorkerAction.Stop, 10).ScopeBlocked);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SplitRevisionChangeStopsObservationEvenAfterSwitchingBack(bool changeWhileRunning)
+    {
+        var revision = Guid.NewGuid();
+        _environment.ProbeScope = () => new(true) { ScopeRevision = revision };
+        var version = Capture();
+        using (var worker = Open())
+        {
+            Apply(worker, WorkerAction.Activate, 0, version);
+            Apply(worker, WorkerAction.Pause, 5);
+            Apply(worker, WorkerAction.Resume, 10);
+            Assert.True(RememberedGrants.CanResumeAtLogin(Root, true, OsFamily.Win11, true, revision));
+            revision = Guid.NewGuid();
+            Assert.False(RememberedGrants.CanResumeAtLogin(Root, true, OsFamily.Win11, true, revision));
+            if (changeWhileRunning)
+            {
+                worker.Tick(At(1100));
+                Assert.True(worker.Status().ScopeBlocked);
+                Assert.Null(worker.Status().Version);
+            }
+        }
+        using var next = Open(2000);
+        Assert.Null(next.Status().Version);
+        Assert.Equal(!changeWhileRunning, next.Status().ScopeBlocked);
+        Assert.Empty(_environment.Calls);
+    }
+
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("conflict")]
+    [InlineData("pending")]
+    [InlineData("locked")]
+    public void SplitWaitsForShortSaveAndRevalidatesPublishedRules(string outcome)
+    {
+        var folder = Path.Combine(_temp, "legacy");
+        var original = WriteLegacy(folder);
+        _environment.SplitFolder = folder;
+        _environment.Legacy = true;
+        var version = Capture();
+        using var worker = Open();
+        var active = Apply(worker, WorkerAction.Activate, 0, version);
+        var path = Path.Combine(folder, "rules.json");
+        using var held = File.Open(path + ".pair.lock", FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        File.WriteAllText(path + ".pending", "{}");
+        int elapsed = 0;
+        // Inject only the delay. Every probe reads the real temporary files.
+        _environment.ProbeScope = () => WorkerScope.InspectStable(
+            () => WorkerScope.InspectOnce(true, true, folder), delay =>
+            {
+                elapsed += delay;
+                if (elapsed != 150 || outcome == "locked") return;
+                File.WriteAllText(path + ".next", outcome == "conflict"
+                    ? original.Replace("\"Module\":1", "\"Module\":2")
+                    : original.Replace("Demo-", "Test-"));
+                File.Replace(path + ".next", path, null);
+                if (outcome != "pending") File.Delete(path + ".pending");
+                held.Dispose();
+            });
+        worker.Tick(At(1100));
+        var state = worker.Status();
+        Assert.Equal(outcome is "pending" or "locked" ? 310 : 150, elapsed);
+        Assert.Equal(outcome != "valid", state.ScopeBlocked);
+        if (outcome == "valid")
+        {
+            Assert.Equal(version, state.Version);
+            Assert.Equal(active.ObservationId, state.ObservationId);
+            Assert.False(Assert.Single(_environment.Feeds).Closed);
+        }
+        else
+        {
+            Assert.Null(state.Version);
+            Assert.Empty(_environment.Calls);
+            Assert.True(Assert.Single(_environment.Feeds).Closed);
+        }
+    }
+
+    [Fact]
+    public void OpenSnapshotDetectsAnEqualSizeAndTimestampReplacement()
+    {
+        var path = Path.Combine(_temp, "rules.json");
+        var original = WriteLegacy(_temp);
+        var bytes = File.ReadAllBytes(path);
+        using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        Assert.True(WorkerScope.SameFile(handle, path, bytes));
+        File.WriteAllText(path + ".next", original.Replace("\"Module\":1", "\"Module\":3"));
+        File.SetLastWriteTimeUtc(path + ".next", File.GetLastWriteTimeUtc(handle));
+        File.Replace(path + ".next", path, null);
+        Assert.Equal(File.GetLastWriteTimeUtc(handle), File.GetLastWriteTimeUtc(path));
+        Assert.Equal(bytes.Length, new FileInfo(path).Length);
+        Assert.False(WorkerScope.SameFile(handle, path, bytes));
     }
 
     [Fact]

@@ -9,6 +9,7 @@ public partial class MainWindow
     private TrayController? _tray;
     private bool _exit;
     private DateTime _lastNotification;
+    private DateTime _retryTrayUtc;
     private Guid? _notificationTarget;
     private readonly AlertCursor _alerts = new();
 
@@ -22,9 +23,15 @@ public partial class MainWindow
             _tray = null;
             return;
         }
+        EnsureTray();
+    }
+
+    private void EnsureTray()
+    {
+        if (_tray != null || DateTime.UtcNow < _retryTrayUtc) return;
         try
         {
-            _tray ??= new TrayController(
+            _tray = new TrayController(
                 () => Dispatcher.InvokeAsync(Reopen),
                 () => Dispatcher.InvokeAsync(() =>
                 {
@@ -33,7 +40,11 @@ public partial class MainWindow
                     Close();
                 }), () => Dispatcher.InvokeAsync(ShowFromTray));
         }
-        catch (Exception ex) { Status.Text = "托盘不可用   ·   " + ex.Message; }
+        catch (Exception ex)
+        {
+            _retryTrayUtc = DateTime.UtcNow.AddSeconds(30);
+            Status.Text = "托盘不可用   ·   " + ex.Message;
+        }
     }
 
     internal void Reopen()
@@ -48,7 +59,13 @@ public partial class MainWindow
     {
         if (_closed) return;
         Reopen();
-        if (_notificationTarget is not Guid target || _busy || Editing) return;
+        if (_busy || Editing) return;
+        if (_worker is { Version: null, ScopeBlocked: true })
+        {
+            RuntimeTab.IsChecked = true;
+            return;
+        }
+        if (_notificationTarget is not Guid target) return;
         _notificationTarget = null;
         // Login can start hidden without ever opening a library. Follow the
         // alert to the running version, never to a newer unactivated draft.
@@ -66,6 +83,7 @@ public partial class MainWindow
         Status.Text = "已保存桌面设置。";
         ApplyPreferences(preferences);
         SetLibraryAction();
+        SetItemControls(Rules.SelectedItem as RulePreview);
         ShowProtectionDetail(Rules.SelectedItem as RulePreview);
         if (preferences.Updates.Cadence == UpdateCadence.Off)
             UpdateAvailable.Visibility = Visibility.Collapsed;
@@ -76,8 +94,20 @@ public partial class MainWindow
         private Guid _observation;
         private string? _version;
         private long _notified;
+        private bool _reportedBlock;
 
-        public (bool ClearTarget, long Delta) Read(WorkerStatus? state, bool atLogin, bool enabled, bool ready)
+        // A blocked worker stays connected and may publish other revisions.
+        // Reset only after an explicit non-blocked status, not a pipe timeout.
+        public void ReportBlock(WorkerStatus? state, bool enabled, bool ready, Func<bool> deliver)
+        {
+            if (state == null) return;
+            if (!state.ScopeBlocked || state.Version != null) _reportedBlock = false;
+            else if (!enabled) _reportedBlock = true;
+            else if (!_reportedBlock && ready) _reportedBlock = deliver();
+        }
+
+        public (bool ClearTarget, long Delta) Read(WorkerStatus? state, bool atLogin, bool enabled, bool ready,
+            Func<Observation, long, bool>? deliver = null)
         {
             if (state?.Version == null)
             {
@@ -94,6 +124,7 @@ public partial class MainWindow
             if (!enabled) _notified = state.AlertSequence;
             if (!ready || state.LastAlert == null) return (fresh, 0);
             var delta = state.AlertSequence - _notified;
+            if (delta > 0 && deliver?.Invoke(state.LastAlert, delta) == false) return (fresh, 0);
             _notified = state.AlertSequence;
             return (fresh, delta);
         }
@@ -101,26 +132,50 @@ public partial class MainWindow
 
     private void ShowOverview(WorkerStatus? previous, WorkerStatus? state, bool atLogin)
     {
+        bool enabled = _preferences.Notifications;
+        if (enabled) EnsureTray();
+        bool ready = enabled && DateTime.UtcNow >= _retryTrayUtc && _tray?.IsAvailable == true;
+        _alerts.ReportBlock(state, enabled, ready, () =>
+            TryNotify("观察和保护已停止。请核对 2.x 规则和分工设置。点击查看原因。"));
         var (clear, delta) = _alerts.Read(state, atLogin && previous == null,
-            _preferences.Notifications && _tray != null, DateTime.UtcNow - _lastNotification >= TimeSpan.FromSeconds(15));
+            enabled, ready && DateTime.UtcNow - _lastNotification >= TimeSpan.FromSeconds(15), NotifyRule);
         if (clear) _notificationTarget = null;
         if (state?.Version == null)
         {
-            HomeSummary.Text = "从这里添加规则，保存后可在规则库直接启用观察或保护。";
+            HomeSummary.Text = state is { ScopeBlocked: true }
+                ? "观察和保护已停止   ·   " + (state.Notice ?? "请检查 2.x 规则和分工设置。")
+                : state?.Notice ?? "从这里添加规则，保存后可在规则库直接启用观察或保护。";
             return;
         }
         var recent = state.Recent.FirstOrDefault();
         var last = recent == null ? "" : "    ·    最近检查 " + recent.CheckedUtc.ToLocalTime().ToString("HH:mm:ss");
         var scope = state.SplitDefaults ? $"分工跳过 {state.ExcludedDefaults} 条" : $"{state.Rules} 条规则";
         HomeSummary.Text = $"{SideMode.Text}    ·    {scope}    ·    已检查 {state.Checks} 次{last}";
-        if (delta <= 0 || _tray == null || state.LastAlert is not { } notification) return;
-        _lastNotification = DateTime.UtcNow;
-        _notificationTarget = notification.RuleId;
+        if (delta > 0) _notificationTarget = state.LastAlert?.RuleId;
+    }
+
+    private bool NotifyRule(Observation notification, long delta)
+    {
         var message = notification.Repaired ? "已修复并核实应用偏好" :
             notification.Success ? "发现设置变化" : "有规则未能完成检查";
         if (delta > 1) message = $"共 {delta} 条新动态，最近一次" + message;
-        try { _tray.Notify("EverDefault Next", message + "。点击查看详情。"); }
-        catch (Exception) { Status.Text = "无法显示通知，可在活动记录中查看。"; }
+        return TryNotify(message + "。点击查看详情。");
+    }
+
+    private bool TryNotify(string message)
+    {
+        try
+        {
+            if (_tray?.Notify("EverDefault Next", message) != true) return false;
+            _lastNotification = DateTime.UtcNow;
+            return true;
+        }
+        catch (Exception)
+        {
+            _retryTrayUtc = DateTime.UtcNow.AddSeconds(30);
+            Status.Text = "无法显示通知，稍后重试。";
+            return false;
+        }
     }
 
     private bool ConfirmDisarm() => !(_worker?.Protection?.Armed.Length > 0) ||

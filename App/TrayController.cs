@@ -47,10 +47,11 @@ public sealed class TrayController : IDisposable
         }
     }
 
-    public void Notify(string title, string message)
+    public bool Notify(string title, string message)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(message)) return;
+        if (!IsAvailable || string.IsNullOrWhiteSpace(message)) return false;
         _tray.ShowBalloonTip(5000, title, message, Forms.ToolTipIcon.Info);
+        return true;
     }
 
     public void Dispose()

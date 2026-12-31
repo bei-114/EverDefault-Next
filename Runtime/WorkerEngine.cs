@@ -12,10 +12,13 @@ public sealed partial class WorkerEngine : IDisposable
     private readonly ActivityLog _activity;
     private PauseOverrides? _overrides;
     private ObservationSession? _active;
+    private ScopeKey _activeScope;
     private string? _notice;
     private Guid _revision = Guid.NewGuid();
     private DateTime _checkLegacy, _flush;
     private bool _legacyBlocked;
+    private const string ScopeChanged = "与 2.x 的分工设置已变化，Next 已停止观察并清除授权。请重新启用版本。";
+    private sealed class ScopeException(string message) : InvalidOperationException(message);
     private sealed class NoSplitTargetsException() :
         InvalidOperationException("分工时 Next 不运行默认应用规则。请先添加或启用应用偏好或资源管理器规则。");
     public bool StopRequested { get; private set; }
@@ -36,18 +39,15 @@ public sealed partial class WorkerEngine : IDisposable
         {
             if (_journal.ReadSelection() is { Version: { } version } state)
             {
-                if (ReadScope().BlockReason is { } blocked)
-                {
-                    Release(blocked);
-                    return;
-                }
+                var scope = RequireScope(ReadScope(), state.Scope);
                 var remembered = ReadGrants(state);
                 // First commit observation without grants. An interruption or a
                 // failed repair during revalidation must not create a retry loop.
-                Activate(version, state.Paused, now, state.Overrides);
+                Activate(version, state.Paused, now, state.Overrides, scope);
                 if (state.Grants != null) RestoreGrants(remembered, now);
             }
         }
+        catch (ScopeException e) { Release(e.Message); }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             _protection.Disarm();
@@ -66,16 +66,22 @@ public sealed partial class WorkerEngine : IDisposable
     private string? ScopeBlockReason()
     {
         var scope = ReadScope();
-        return scope.BlockReason ?? (_active != null && _active.SplitDefaults != scope.SplitDefaults
-            ? "与 2.x 的分工设置已变化，Next 已停止观察并清除授权。请重新启用版本。" : null);
+        return scope.BlockReason ?? (_active != null && _activeScope != scope.Key ? ScopeChanged : null);
     }
 
     private bool ScopeBlocked() => ScopeBlockReason() != null;
 
-    private void Activate(string version, bool paused, DateTime now, PauseOverrides? overrides = null)
+    private static WorkerScope RequireScope(WorkerScope scope, ScopeKey? expected)
     {
-        var scope = ReadScope();
-        scope.EnsureAllowed();
+        if (scope.BlockReason != null) throw new ScopeException(scope.BlockReason);
+        if (expected != null && scope.Key != expected) throw new ScopeException(ScopeChanged);
+        return scope;
+    }
+
+    private void Activate(string version, bool paused, DateTime now, PauseOverrides? overrides = null,
+        WorkerScope? initial = null)
+    {
+        var scope = initial ?? RequireScope(ReadScope(), _active == null ? null : _activeScope);
         var data = _versions.Load(version);
         if (scope.SplitDefaults && !data.Rules.Any(r => r.Enabled && r is not EverDefault.Core.Model.DefaultAppRule))
             throw new NoSplitTargetsException();
@@ -101,8 +107,8 @@ public sealed partial class WorkerEngine : IDisposable
         try
         {
             candidate.Flush(_journal);
-            if (ReadScope() != scope) throw new InvalidOperationException("切换时 2.x 规则范围或分工设置已变化，切换已取消。");
-            _journal.Select(version, paused, overrides);
+            RequireScope(ReadScope(), scope.Key);
+            _journal.Select(version, paused, overrides, scope: scope.Key);
         }
         catch
         {
@@ -115,6 +121,7 @@ public sealed partial class WorkerEngine : IDisposable
         _notice = null;
         InvalidateGrants();
         _active = candidate;
+        _activeScope = scope.Key;
         _overrides = overrides;
         previous?.Dispose();
         _revision = Guid.NewGuid();
@@ -123,14 +130,15 @@ public sealed partial class WorkerEngine : IDisposable
         _legacyBlocked = false;
     }
 
-    private void Release(string? notice)
+    private void Release(string? notice, bool scopeBlocked = true)
     {
         // A full disk or locked checkpoint must never hold the feed open.
-        _legacyBlocked = true;
+        _legacyBlocked = scopeBlocked;
         _protection.Disarm();
         var previous = _active;
         previous?.Dispose();
         _active = null;
+        _activeScope = default;
         _revision = Guid.NewGuid();
         _notice = notice;
         InvalidateGrants();
@@ -170,7 +178,7 @@ public sealed partial class WorkerEngine : IDisposable
             Activate(session.Version, single ? session.UserPaused : request.Action == WorkerAction.Pause, now,
                 new PauseOverrides(single ? _overrides?.Global : until, rules));
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or ScopeException))
         {
             throw new InvalidOperationException("无法更新暂停状态。主动保护已关闭，请检查版本、目录权限和后台状态。", ex);
         }
@@ -238,14 +246,19 @@ public sealed partial class WorkerEngine : IDisposable
                     _active.RequestCheck(now);
                     break;
                 case WorkerAction.ReturnToLegacy:
-                    Release("Next 已释放观察权。2.x 原文件保持不变，可以重新启动原版。");
+                    Release("Next 已释放观察权。2.x 原文件保持不变，可以重新启动原版。", scopeBlocked: false);
                     break;
                 case WorkerAction.Stop:
-                    Release("后台已停止。");
+                    Release("后台已停止。", scopeBlocked: false);
                     StopRequested = true;
                     break;
             }
             return new(Status());
+        }
+        catch (ScopeException ex)
+        {
+            Release(ex.Message);
+            return new(Status(), ex.Message);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -298,7 +311,7 @@ public sealed partial class WorkerEngine : IDisposable
     {
         var current = _active?.Status(_revision, _mode, _notice) ??
             new WorkerStatus(_revision, null, _mode, false, 0, 0, 0, 0, 0, 0, 0, _notice, []);
-        return current with { Protection = _protection.Status with
+        return current with { ScopeBlocked = _legacyBlocked, Protection = _protection.Status with
         {
             Remembered = _remembered.ToArray(), SupportsRemembering = SupportsRemembering
         } };

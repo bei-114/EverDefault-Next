@@ -17,11 +17,34 @@ public partial class MainWindow
 
     private readonly HandoverStore _archive = new(WindowsEnvironment.Root);
     private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly StatusPolling _statusPolling = new();
     private WorkerStatus? _worker;
     private Process? _child;
     private bool _polling, _closed;
     private int _attempts, _epoch;
     private Edition? Selected => Versions.SelectedItem as Edition;
+
+    // A missing pipe reply invalidates the UI immediately, but should not
+    // strand it offline. These probes only request status, never launch a worker.
+    internal sealed class StatusPolling
+    {
+        private int _remaining = 2; // Initial probe plus one retry during startup.
+        private bool _stopped;
+
+        public bool ShouldPoll(bool runtimeVisible, bool notifications) =>
+            !_stopped && (_remaining > 0 || runtimeVisible || notifications);
+
+        public void Received(bool stopped = false)
+        {
+            _stopped = stopped;
+            _remaining = stopped ? 0 : 4; // Next scheduled probe plus three retries.
+        }
+
+        public void Missed()
+        {
+            if (_remaining > 0) _remaining--;
+        }
+    }
 
     private static string EditionName(string id)
     {
@@ -36,8 +59,8 @@ public partial class MainWindow
         _refresh.Tick += async (_, _) =>
         {
             ShowPause();
-            if (!_busy && (RuntimeTab.IsChecked == true || _protectionVersion != null ||
-                _worker != null || _preferences.Notifications)) await PollAsync();
+            if (!_busy && _statusPolling.ShouldPoll(IsVisible && RuntimeTab.IsChecked == true,
+                _preferences.Notifications)) await PollAsync();
         };
         Closed += (_, _) =>
         {
@@ -57,16 +80,17 @@ public partial class MainWindow
 
     private void OnVersion(object sender, SelectionChangedEventArgs e) => SetControls();
 
-    public void ShowRuntime(WorkerStatus state, IReadOnlyList<string> versions)
+    public void ShowRuntime(WorkerStatus? state, IReadOnlyList<string> versions)
     {
         Display(state);
-        UpdateVersions(versions, state.Version);
+        UpdateVersions(versions, state?.Version);
     }
 
     private void SetControls()
     {
         var active = _worker?.Version != null;
         StartWorker.IsEnabled = _worker == null;
+        StartWorker.Content = _worker == null && _child != null ? "重新连接" : "启动后台";
         StopWorker.Content = _worker?.Mode == "Windows 服务" ? "停止服务" : "停止后台";
         StopWorker.IsEnabled = _worker != null;
         PauseWorker.IsEnabled = BackToLegacy.IsEnabled = active;
@@ -77,8 +101,10 @@ public partial class MainWindow
         ViewVersion.IsEnabled = ExportVersion.IsEnabled = Selected != null;
     }
 
-    private void Display(WorkerStatus? state, bool atLogin = false)
+    private void Display(WorkerStatus? state, bool atLogin = false, bool stopped = false)
     {
+        if (state == null && !stopped) _statusPolling.Missed();
+        else _statusPolling.Received(stopped);
         var previous = _worker;
         _worker = state;
         SyncVersion(previous, state);
@@ -86,11 +112,14 @@ public partial class MainWindow
         WorkerTitle.Text = state switch
         {
             null => "后台未连接",
+            { Version: null, ScopeBlocked: true } => "观察和保护已停止",
             { Version: null } => "后台已就绪",
             _ => (state.Paused ? "已暂停" : state.Protection?.Armed.Length > 0 ? "保护中" : "观察中") +
                 "    ·    " + EditionName(state.Version)
         };
-        WorkerMetrics.Text = state?.Version == null
+        WorkerMetrics.Text = state is { Version: null, ScopeBlocked: true }
+            ? "请核对 2.x 规则和分工设置，再重新启用版本并确认保护授权。"
+            : state?.Version == null
             ? "启用归档版本后，实时监听和定时检查将按规则自动运行。"
             : $"共 {state.Rules} 条   ·   实时 {state.Monitored}   ·   定时 {state.Scheduled}   ·   " +
               $"手动 {state.Manual}   ·   已检查 {state.Checks} 次\n" +
@@ -217,7 +246,7 @@ public partial class MainWindow
         _epoch++;
         await RunAsync("正在等待后台确认…", () => Send(request).GetAwaiter().GetResult(), response =>
         {
-            Display(action == WorkerAction.Stop ? null : response);
+            Display(action == WorkerAction.Stop ? null : response, stopped: action == WorkerAction.Stop);
             Status.Text = response.Notice ?? (action == WorkerAction.Check ? "已排队，检查结果会自动刷新。" : "后台已确认。");
         });
         if (action != WorkerAction.Stop) await PollAsync();
@@ -225,7 +254,12 @@ public partial class MainWindow
 
     private async void LaunchWorker(object sender, RoutedEventArgs args)
     {
-        if (_busy || _worker != null || _child != null) return;
+        if (_busy || _worker != null) return;
+        if (_child != null)
+        {
+            await PollAsync();
+            return;
+        }
         var epoch = ++_epoch;
         if (!Confirm("启动当前用户的独立后台进程？\n\n将恢复上次观察并核对已记住的授权。符合条件的实时保护可能立即修复。关闭窗口后仍会运行，主动停止后台会清除授权。")) return;
         if (_closed || _busy || _epoch != epoch || _worker != null || _child != null) return;

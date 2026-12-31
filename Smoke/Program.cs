@@ -8,12 +8,22 @@ using EverDefault.Next.Desktop;
 
 namespace EverDefault.Next.Smoke;
 
-// Run on the STA thread without ever showing a window or interacting with 2.x.
+// Ordinary smoke runs use disposable profiles. Only the dedicated hosted job launches 2.x.
 internal static class Program
 {
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--verify-coexistence", var next, var legacy])
+        {
+            CoexistenceProbe.Run(next, legacy);
+            return;
+        }
+        if (args is ["--hold-parent"])
+        {
+            Console.ReadLine();
+            return;
+        }
         if (args is ["--verify-package", var executable])
         {
             WorkerProbe.VerifyPackage(executable);
@@ -38,6 +48,7 @@ internal static class Program
         var (observed, protectedReport) = WorkerProbe.Verify();
         var app = new App();
         var window = new MainWindow(new NextPreferences());
+        DesktopRecoveryChecks.Run(window);
         T Control<T>(string name) where T : FrameworkElement => (T)window.FindName(name);
 
         void Render(string stem, int width = 1100, int height = 720, Window? dialog = null)
@@ -73,6 +84,16 @@ internal static class Program
             Check(NextPreferences.Load(temporary.FullName) == new NextPreferences(), "clean preferences");
             expected.Save(temporary.FullName);
             Check(NextPreferences.Load(temporary.FullName) == expected, "settings round trip");
+            var originalScope = expected.ScopeRevision;
+            var theme = expected with { DarkMode = false };
+            theme.Save(temporary.FullName);
+            Check(originalScope != Guid.Empty && theme.ScopeRevision == originalScope, "theme keeps scope");
+            var separate = theme with { SplitDefaults = false };
+            separate.Save(temporary.FullName);
+            var together = separate with { SplitDefaults = true };
+            together.Save(temporary.FullName);
+            Check(separate.ScopeRevision != originalScope && together.ScopeRevision != separate.ScopeRevision &&
+                NextPreferences.Load(temporary.FullName).ScopeRevision != originalScope, "split round trip invalidates scope");
             File.WriteAllText(Path.Combine(temporary.FullName, "preferences.json"), "{");
             Check(NextPreferences.Load(temporary.FullName) == new NextPreferences(), "corrupt preferences");
             var windows = app.Windows.Count;

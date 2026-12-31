@@ -23,7 +23,8 @@ public interface IRuntimeEnvironment
 }
 
 [SupportedOSPlatform("windows")]
-public sealed class WindowsEnvironment(bool service = false, Func<bool>? splitDefaults = null) : IRuntimeEnvironment
+public sealed class WindowsEnvironment(bool service = false, Func<bool>? splitDefaults = null,
+    Func<(bool SplitDefaults, Guid ScopeRevision)>? scopeSettings = null) : IRuntimeEnvironment
 {
     // An SCM service or an elevated desktop process never gets the writer.
     public IValueStore? Values
@@ -64,22 +65,22 @@ public sealed class WindowsEnvironment(bool service = false, Func<bool>? splitDe
         }
     }
 
-    public WorkerScope Scope
+    public WorkerScope Scope => WorkerScope.InspectStable(ProbeScope);
+
+    private WorkerScope ProbeScope()
     {
-        get
+        try
         {
-            try
-            {
-                var running = LegacyRunning;
-                var split = !service && splitDefaults?.Invoke() == true;
-                if (split && !Environment.UserInteractive) return WorkerScope.Unknown;
-                var common = running && split ? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData,
-                    Environment.SpecialFolderOption.DoNotVerify) : null;
-                return WorkerScope.Inspect(running, split,
-                    string.IsNullOrEmpty(common) ? null : Path.Combine(common, "EverDefault"));
-            }
-            catch (Exception e) when (e is not OutOfMemoryException) { return WorkerScope.Unknown; }
+            var running = LegacyRunning;
+            var (split, revision) = service ? (false, Guid.Empty)
+                : scopeSettings?.Invoke() ?? (splitDefaults?.Invoke() == true, Guid.Empty);
+            if (split && !Environment.UserInteractive) return WorkerScope.Unknown;
+            var common = running && split ? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData,
+                Environment.SpecialFolderOption.DoNotVerify) : null;
+            return WorkerScope.InspectOnce(running, split,
+                string.IsNullOrEmpty(common) ? null : Path.Combine(common, "EverDefault")) with { ScopeRevision = revision };
         }
+        catch (Exception e) when (e is not OutOfMemoryException) { return WorkerScope.Unknown; }
     }
 
     public IChangeFeed Subscribe(Action<Guid> notify) => new RegistryFeed(notify);
