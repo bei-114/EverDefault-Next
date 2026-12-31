@@ -49,7 +49,7 @@
                                    VerticalAlignment="Center" Margin="9,0,14,0" />
                         <Border Width="1" Height="18" Background="{DynamicResource CardBorderBrush}" />
                         <Border Background="{DynamicResource AccentSubtleBrush}" CornerRadius="4" Padding="8,3" Margin="14,0">
-                            <TextBlock Text="Preview 14" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
+                            <TextBlock Text="Preview 15" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
                         </Border>
                     </StackPanel>
                 </DockPanel>
@@ -147,38 +147,44 @@
                             <Border Style="{StaticResource CardPanel}" Margin="0,0,0,12" Padding="20,18" MinHeight="104">
                                 <DockPanel>
                                     <Border DockPanel.Dock="Left" Margin="0,0,18,0" Width="46" Height="46" VerticalAlignment="Center"
-                                            CornerRadius="10" Background="{DynamicResource SuccessSubtleBrush}">
-                                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE72E;" FontSize="21" Margin="0"
-                                                   HorizontalAlignment="Center" Foreground="{DynamicResource SuccessBrush}" />
+                                            CornerRadius="10" Background="{DynamicResource AccentSubtleBrush}">
+                                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE8A5;" FontSize="21" Margin="0"
+                                                   HorizontalAlignment="Center" Foreground="{DynamicResource AccentTextBrush}" />
                                     </Border>
                                     <Button DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="122" Margin="18,0,0,0"
-                                            Content="保护应用偏好" Click="AddPreference" Style="{StaticResource Primary}" />
+                                            Content="选择默认应用" Style="{StaticResource Primary}" Click="OnAdopt" />
                                     <StackPanel VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="应用偏好" FontSize="17" FontWeight="SemiBold" />
+                                            <TextBlock Text="默认应用" FontSize="17" FontWeight="SemiBold" />
                                             <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12"
-                                                       Foreground="{DynamicResource SuccessBrush}" Text="可自动还原" />
+                                                       Foreground="{DynamicResource AccentTextBrush}" x:Name="DefaultMode" Text="仅观察" />
                                         </StackPanel>
-                                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="应用的主题、布局等设置被改动时，按你确认的值改回。" />
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" x:Name="DefaultHint" Text="记住当前打开文件或链接的应用。关联变了会提醒你，可前往 Windows 设置改回。" />
+                                        <WrapPanel Margin="0,10,0,0">
+                                            <Button Tag="图片" Content="图片" Click="OnAdopt" MinHeight="26" Padding="12,3" />
+                                            <Button Tag="文档" Content="文档" Click="OnAdopt" MinHeight="26" Padding="12,3" Margin="6,0,0,0" />
+                                            <Button Tag="网页" Content="网页" Click="OnAdopt" MinHeight="26" Padding="12,3" Margin="6,0,0,0" />
+                                            <Button Tag="压缩包" Content="压缩包" Click="OnAdopt" MinHeight="26" Padding="12,3" Margin="6,0,0,0" />
+                                        </WrapPanel>
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
                             <Border Style="{StaticResource CardPanel}" Margin="0,0,0,12" Padding="20,18" MinHeight="104">
                                 <DockPanel>
                                     <Border DockPanel.Dock="Left" Margin="0,0,18,0" Width="46" Height="46" VerticalAlignment="Center"
-                                            CornerRadius="10" Background="{DynamicResource AccentSubtleBrush}">
-                                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE8A5;" FontSize="21" Margin="0"
-                                                   HorizontalAlignment="Center" Foreground="{DynamicResource AccentTextBrush}" />
+                                            CornerRadius="10" Background="{DynamicResource SuccessSubtleBrush}">
+                                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE72E;" FontSize="21" Margin="0"
+                                                   HorizontalAlignment="Center" Foreground="{DynamicResource SuccessBrush}" />
                                     </Border>
                                     <Button DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="122" Margin="18,0,0,0"
-                                            Content="选择默认应用" Click="OnAdopt" />
+                                            Content="保护应用偏好" Click="AddPreference" />
                                     <StackPanel VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="默认应用" FontSize="17" FontWeight="SemiBold" />
+                                            <TextBlock Text="应用偏好" FontSize="17" FontWeight="SemiBold" />
                                             <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12"
-                                                       Foreground="{DynamicResource AccentTextBrush}" Text="仅观察" />
+                                                       Foreground="{DynamicResource SuccessBrush}" Text="可自动还原" />
                                         </StackPanel>
-                                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="检查文件和链接由哪个应用打开。发现变化后，带你去 Windows 设置改回。" />
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="适合知道注册表位置的用户。可将应用主题、布局等偏好还原到指定值。" />
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
@@ -257,7 +263,7 @@
                                     <TextBlock x:Name="WorkspaceHint" VerticalAlignment="Center" TextWrapping="Wrap" />
                                 </DockPanel>
                             </Border>
-                        <UniformGrid Rows="1" Margin="0,14,0,12">
+                        <UniformGrid x:Name="RuleMetrics" Rows="1" Margin="0,14,0,12">
                             <RadioButton x:Name="AllFilter" Tag="全部规则" GroupName="Filter" Checked="OnFilter" Margin="0,0,6,0"
                                          Style="{StaticResource Metric}" AutomationProperties.Name="全部规则" />
                             <RadioButton x:Name="AttentionFilter" Tag="需处理" GroupName="Filter" Checked="OnFilter" Margin="3,0,3,0"
@@ -275,7 +281,21 @@
                                 <TextBlock x:Name="WarningText" TextWrapping="Wrap" Margin="6,0,6,8" />
                             </ScrollViewer>
                         </Expander>
-                        <Grid Grid.Row="3">
+                        <Border x:Name="EmptyLibrary" Grid.Row="3" Style="{StaticResource CardPanel}"
+                                Visibility="Collapsed" Margin="0,16,0,0">
+                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="470">
+                                <TextBlock Text="&#xE8A5;" Style="{StaticResource Glyph}" FontSize="30" Margin="0,0,0,14"
+                                           Foreground="{DynamicResource AccentTextBrush}" HorizontalAlignment="Center" />
+                                <TextBlock Text="从常用的文件类型开始" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="EmptyHint" Style="{StaticResource Hint}" TextAlignment="Center" Margin="0,8,0,20"
+                                           Text="选一个文件类型，记住现在用来打开它的应用。以后关联变了，Next 会提醒你。" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Button Content="选择默认应用" Style="{StaticResource Primary}" Click="OnAdopt" />
+                                    <Button Content="从备份导入…" Click="OnOpenFile" Margin="8,0,0,0" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <Grid x:Name="RulePanels" Grid.Row="3">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="11*" />
                                 <ColumnDefinition Width="12" />

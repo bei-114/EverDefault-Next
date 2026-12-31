@@ -90,16 +90,16 @@ internal sealed class ObservationSession : IDisposable
     {
         var settings = _data.Settings;
         _paused = UserPaused || settings?.PauseUntilUtc > now;
-        _rulePauses = _data.Rules.Where(rule => rule.PausedUntilUtc > now)
-            .GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.Max(r => r.PausedUntilUtc!.Value));
-        _nextBoundary = DateTime.MaxValue;
-        if (settings?.PauseUntilUtc > now) _nextBoundary = settings.PauseUntilUtc.Value;
-        foreach (var rule in _data.Rules)
-            if (rule.PausedUntilUtc > now && rule.PausedUntilUtc < _nextBoundary)
-                _nextBoundary = rule.PausedUntilUtc.Value;
-
         _rules = ObservationPlan.Candidates(_data, now, _environment.SystemVersion, includePaused: true)
             .ToDictionary(rule => rule.Id);
+        // Keep deadlines on the private input for a later re-enable. Disabled
+        // rules do not resume on a timer and must not appear in the countdown.
+        _rulePauses = _rules.Values.Where(rule => rule.PausedUntilUtc > now)
+            .ToDictionary(rule => rule.Id, rule => rule.PausedUntilUtc!.Value);
+        _nextBoundary = settings?.PauseUntilUtc > now ? settings.PauseUntilUtc.Value : DateTime.MaxValue;
+        foreach (var deadline in _rulePauses.Values)
+            if (deadline < _nextBoundary) _nextBoundary = deadline;
+
         var monitors = _rules.Values.Where(r => r.Mode == RuleMode.Monitor).ToArray();
         _monitored = monitors.Length;
         _scheduled = _rules.Values.Count(r => r.Mode == RuleMode.Schedule);
@@ -256,6 +256,23 @@ internal sealed class ObservationSession : IDisposable
             try { _activity.Append(entry); }
             catch (Exception e) when (e is not OutOfMemoryException) { Warning = "活动记录写入失败，检查仍在继续。"; }
         }
+    }
+
+    // An edit starts a fresh history, but an unrelated change must not keep
+    // pushing a periodic check into the future. Never transfer monitor retries.
+    public Progress ProgressForEdit(string version, PreviewData data)
+    {
+        var due = new Dictionary<Guid, DateTime>();
+        if (_scheduled > 0)
+        {
+            var previous = _scheduler.Snapshot();
+            foreach (var rule in data.Rules)
+                if (rule.Enabled && rule.Mode == RuleMode.Schedule &&
+                    _rules.TryGetValue(rule.Id, out var old) && old.Mode == RuleMode.Schedule &&
+                    old.IntervalSeconds == rule.IntervalSeconds && previous.TryGetValue(rule.Id, out var deadline))
+                    due[rule.Id] = deadline;
+        }
+        return new(1, version, due, 0, []);
     }
 
     public Progress Checkpoint() => new(1, Version, new(_scheduler.Snapshot()), _checks, _recent.ToArray())

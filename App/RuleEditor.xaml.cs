@@ -12,8 +12,9 @@ public partial class RuleEditor : RuleForm
     public RuleBase? Result { get; private set; }
     public bool RunAfterSave { get; private set; }
     public bool ApplyDisabled { get; private set; }
+    public bool ObserveOnly { get; private set; }
 
-    public RuleEditor(RuleBase? source = null, bool preference = false, bool editingLive = false)
+    public RuleEditor(RuleBase? source = null, bool preference = false, bool editingLive = false, bool split = false)
     {
         _draft = new RuleDraft(source);
         InitializeComponent();
@@ -73,6 +74,13 @@ public partial class RuleEditor : RuleForm
         void ShowAction(object? sender, RoutedEventArgs args)
         {
             bool repair = ValueTab.IsChecked == true && Restore.IsChecked == true && !_draft.LegacyConditions;
+            if (split)
+            {
+                bool skip = AppTab.IsChecked == true;
+                SaveAndRun.Visibility = skip ? Visibility.Collapsed : Visibility.Visible;
+                Feedback.Text = skip ? "已与 2.x 分工。默认应用只保存到本机，可手动核对。" :
+                    "启用时自动连接后台，写入前会列出目标。";
+            }
             SaveAndRun.IsEnabled = RuleEnabled.IsChecked == true || editingLive;
             SaveAndRun.Content = editingLive && RuleEnabled.IsChecked != true ? "保存并停用" : repair ? ManualMode.IsChecked == true ? "保存并修复一次" : "保存并保护"
                 : ManualMode.IsChecked == true ? "保存并检查" : "保存并观察";
@@ -126,8 +134,9 @@ public partial class RuleEditor : RuleForm
         try
         {
             var edited = _draft.Build();
-            if (edited is CustomRegistryRule value && !_draft.LegacyConditions &&
-                _draft.Action == RuleAction.Restore && !SupportedTargets(value) &&
+            ObserveOnly = _draft.LegacyConditions || edited is CustomRegistryRule value &&
+                _draft.Action == RuleAction.Restore && !SupportedTargets(value);
+            if (ObserveOnly && !_draft.LegacyConditions &&
                 MessageBox.Show(Window.GetWindow(this), "这组目标超出允许还原的范围，整条规则只能观察。仍要保存原有还原意图吗？",
                     "仅观察", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
@@ -138,9 +147,17 @@ public partial class RuleEditor : RuleForm
         }
         catch (InvalidDataException ex)
         {
-            Advanced.IsChecked = true;
+            if (string.IsNullOrWhiteSpace(_draft.Name)) RuleName.Focus();
+            else if (AppTab.IsChecked == true && _draft.Mappings.Length == 0)
+            {
+                var target = _draft.Extensions.Length != 0 && _draft.ProgId.Length == 0 ? FileHandler :
+                    _draft.Protocols.Length != 0 && _draft.ProtocolProgId.Length == 0 ? LinkHandler : ExtensionInput;
+                target.BringIntoView();
+                target.Focus();
+            }
             Feedback.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
-            Feedback.Text = ex.Message;
+            Feedback.Text = ex.Message.Contains("ProgId") && _draft.Mappings.Length == 0
+                ? "请填写应用标识（ProgId），也可点「填入当前应用」。" : ex.Message;
         }
     }
 

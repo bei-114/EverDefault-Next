@@ -301,6 +301,7 @@ public partial class MainWindow
             return;
         }
         _connection.BeginCommand();
+        var basedOn = expected?.Version == version ? null : Origin(version);
         Process? started = null;
         await RunAsync("正在连接后台并核对规则…", () =>
         {
@@ -310,7 +311,7 @@ public partial class MainWindow
                 var connection = ConnectBackground();
                 started = connection.child;
                 return connection.state;
-            }, request => Send(request).GetAwaiter().GetResult());
+            }, request => Send(request).GetAwaiter().GetResult(), basedOn: basedOn);
         }, result =>
         {
             Display(result);

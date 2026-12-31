@@ -90,7 +90,21 @@ public sealed partial class WorkerEngine : IDisposable
             if (!WorkerScope.HasTargets(data, scope.SplitDefaults))
             {
                 RequireScope(ReadScope(), scope.Key);
-                Release("没有需要观察的规则，已停止观察。", scopeBlocked: false);
+                // The last edit, like every other edit, needs a durable selection
+                // before we acknowledge it. A locked file must not report idle
+                // now and silently restore the previous list at the next launch.
+                try { _journal.Select(null, false); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _protection.Disarm();
+                    _revision = Guid.NewGuid();
+                    _notice = null;
+                    InvalidateGrants();
+                    _notice = "无法保存停止状态，原规则仍在观察。本次保护已关闭。" +
+                        (_notice ?? "请检查目录权限与磁盘空间后重试。");
+                    throw new InvalidOperationException(_notice, ex);
+                }
+                Release("没有需要观察的规则，已停止观察。", scopeBlocked: false, selectionCleared: true);
                 return;
             }
             if (overrides?.Rules.Count > 0)
@@ -106,6 +120,7 @@ public sealed partial class WorkerEngine : IDisposable
         ObservationPlan.ApplyPauses(data, overrides);
         _active?.Flush(_journal);
         var progress = _journal.ReadProgress(version);
+        if (editing && progress == null) progress = _active!.ProgressForEdit(version, data);
         var candidate = new ObservationSession(version, data, progress, _environment, paused, now, _protection, _activity,
             _active, scope.SplitDefaults);
         try
@@ -134,7 +149,7 @@ public sealed partial class WorkerEngine : IDisposable
         _legacyBlocked = false;
     }
 
-    private void Release(string? notice, bool scopeBlocked = true)
+    private void Release(string? notice, bool scopeBlocked = true, bool selectionCleared = false)
     {
         // A full disk or locked checkpoint must never hold the feed open.
         _legacyBlocked = scopeBlocked;
@@ -146,7 +161,7 @@ public sealed partial class WorkerEngine : IDisposable
         _revision = Guid.NewGuid();
         _notice = notice;
         InvalidateGrants();
-        try { _journal.Select(null, false); }
+        try { if (!selectionCleared) _journal.Select(null, false); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _notice = "已停止观察，但无法保存退出状态。下次启动前请检查运行目录权限与磁盘空间。";

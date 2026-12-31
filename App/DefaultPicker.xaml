@@ -77,7 +77,7 @@
                                 <Border Style="{StaticResource CardPanel}" Margin="0,0,0,10" Padding="0">
                                     <StackPanel>
                                         <DockPanel Margin="14,6,10,6">
-                                            <Button DockPanel.Dock="Right" Content="选中本组" Click="OnSelectGroup"
+                                            <Button DockPanel.Dock="Right" Content="选中本组" Click="OnSelectGroup" IsEnabled="{Binding CanAdd}"
                                                     Style="{StaticResource Quiet}" Foreground="{DynamicResource AccentTextBrush}" />
                                             <TextBlock Text="{Binding Title}" Style="{StaticResource SectionHeader}"
                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0" />
@@ -88,6 +88,7 @@
                                                     <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSoftBrush}"
                                                             Padding="14,10">
                                                         <CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                  IsEnabled="{Binding CanAdd}"
                                                                   HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center"
                                                                   Foreground="{DynamicResource TextPrimaryBrush}"
                                                                   AutomationProperties.Name="{Binding Description}">
@@ -97,6 +98,7 @@
                                                                     <ColumnDefinition Width="110" />
                                                                     <ColumnDefinition Width="*" />
                                                                     <ColumnDefinition Width="1.25*" />
+                                                                    <ColumnDefinition Width="Auto" />
                                                                 </Grid.ColumnDefinitions>
                                                                 <TextBlock Text="{Binding Item.Label}" FontWeight="SemiBold" />
                                                                 <TextBlock Grid.Column="1" Text="{Binding Item.Category}" Style="{StaticResource Hint}" />
@@ -104,6 +106,8 @@
                                                                            ToolTip="{Binding Item.AppName}" Margin="0,0,12,0" />
                                                                 <TextBlock Grid.Column="3" Text="{Binding Item.ProgId}" TextTrimming="CharacterEllipsis"
                                                                            ToolTip="{Binding Item.ProgId}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                                <TextBlock Grid.Column="4" Text="{Binding Badge}" Margin="10,0,0,0"
+                                                                           FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                                                             </Grid>
                                                         </CheckBox>
                                                     </Border>
@@ -122,12 +126,12 @@
             <DockPanel Grid.Row="3" Margin="22,12,22,18">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
                     <Button Content="取消" Click="CancelForm" MinWidth="76" />
-                    <Button x:Name="OnlySave" Content="仅保存" Margin="10,0,0,0" IsEnabled="{Binding IsEnabled, ElementName=Accept}" Click="OnAccept" />
+                    <Button x:Name="OnlySave" Content="仅保存" Margin="10,0,0,0" IsEnabled="False" Click="OnAccept" />
                     <Button x:Name="Accept" Content="保存并观察" Margin="10,0,0,0" Style="{StaticResource Primary}"
                             IsEnabled="False" Click="OnAccept" />
                 </StackPanel>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="Summary" FontWeight="SemiBold" />
+                    <TextBlock x:Name="Summary" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock x:Name="Status" Style="{StaticResource Hint}" Margin="0,3,0,0" FontSize="12" />
                 </StackPanel>
             </DockPanel>

@@ -112,8 +112,12 @@
                 <Border Style="{StaticResource CardPanel}" Margin="0,12,0,0"
                         Visibility="{Binding IsChecked, ElementName=AppTab, Converter={StaticResource If}}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SectionHeader}" Text="默认应用 · 仅观察" />
-                        <TextBlock Style="{StaticResource Hint}" Text="只核对关联标识，不更改系统默认应用。扩展名和协议可用逗号、空格或换行分隔。" />
+                        <DockPanel>
+                            <Button x:Name="FillCurrent" DockPanel.Dock="Right" Content="填入当前应用" Click="OnFillCurrent"
+                                    ToolTip="按填写的常用格式读取 Windows 当前关联。只填空白项，不更改系统设置。" />
+                            <TextBlock VerticalAlignment="Center" Style="{StaticResource SectionHeader}" Text="默认应用 · 仅观察" />
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Hint}" Text="先填文件扩展名或链接协议，再点「填入当前应用」获取应用标识。多项用空格或逗号分隔。" />
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition />
@@ -129,8 +133,8 @@
                                     <Button Style="{StaticResource Preset}" Content="＋ 图片" Tag=".jpg .jpeg .png .webp" ToolTip="添加 JPG、JPEG、PNG、WebP" />
                                     <Button Style="{StaticResource Preset}" Content="＋ 文本" Tag=".txt .md" ToolTip="添加 TXT、MD" />
                                 </WrapPanel>
-                                <TextBlock Style="{StaticResource Caption}" Text="通用 ProgId" />
-                                <TextBox Text="{Binding ProgId, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="通用 ProgId" />
+                                <TextBlock Style="{StaticResource Caption}" Text="文件的应用标识（ProgId）" />
+                                <TextBox x:Name="FileHandler" Text="{Binding ProgId, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="通用 ProgId" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Style="{StaticResource Caption}" Text="链接协议　如 http, https" />
@@ -140,8 +144,8 @@
                                     <Button Style="{StaticResource Preset}" Content="＋ 网页链接" Tag="http https" ToolTip="添加 HTTP、HTTPS" />
                                     <Button Style="{StaticResource Preset}" Content="＋ 邮件链接" Tag="mailto" ToolTip="添加 mailto" />
                                 </WrapPanel>
-                                <TextBlock Style="{StaticResource Caption}" Text="协议 ProgId" />
-                                <TextBox Text="{Binding ProtocolProgId, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="协议 ProgId" />
+                                <TextBlock Style="{StaticResource Caption}" Text="链接的应用标识（ProgId）" />
+                                <TextBox x:Name="LinkHandler" Text="{Binding ProtocolProgId, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="协议 ProgId" />
                             </StackPanel>
                         </Grid>
                         <TextBlock Style="{StaticResource Caption}" Text="在高级配置中可为每种扩展名单独指定 ProgId，已有映射优先于通用值。"

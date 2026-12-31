@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using EverDefault.Core.Model;
 using EverDefault.Next.Desktop;
 
 namespace EverDefault.Next.Smoke;
@@ -46,6 +47,49 @@ internal static class PickerChecks
                 throw new InvalidOperationException("Empty results must disable select all.");
         }
         finally { text.RemoveValueChanged(summary, Count); }
+        CheckExistingRules();
         Console.WriteLine("Default picker batch updates, hidden selections and empty state passed.");
+    }
+
+    private static void CheckExistingRules()
+    {
+        RuleBase[] existing =
+        [
+            new DefaultAppRule { Extensions = [".png", ".bmp"], ProgId = "Demo.Picture" },
+            new DefaultAppRule { Protocols = ["http"], ProtocolProgId = "Demo.Web", Enabled = false }
+        ];
+        DefaultAssociation[] known =
+        [
+            new("图片", ".png", "demo.picture", "Demo"),
+            new("图片", ".bmp", "Other.Picture", "Demo"),
+            new("网页", "http", "Demo.Web", "Demo")
+        ];
+        static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var duplicates = new DefaultPicker(new DefaultScan(known, 0, 0), existing);
+        var accepted = false;
+        duplicates.Finished = value => accepted = value;
+        foreach (var label in new[] { "已添加", "目标冲突", "已停用" })
+        {
+            duplicates.Search.Text = label;
+            if (duplicates.SelectButton.IsEnabled || !duplicates.Summary.Text.Contains("显示 1 / 3 项"))
+                throw new InvalidOperationException("A configured target was unavailable for review or still selectable.");
+        }
+        duplicates.Search.Clear();
+        Click(duplicates.SelectButton);
+        Click(duplicates.Accept);
+        Click(duplicates.OnlySave);
+        if (accepted || duplicates.Accept.IsEnabled || duplicates.OnlySave.IsEnabled || duplicates.SelectedRules.Count != 0)
+            throw new InvalidOperationException("Existing targets must not cause saves or changes to protection.");
+
+        var picker = new DefaultPicker(new DefaultScan([.. known,
+            new("图片", ".jpg", "Demo.Picture", "Demo"), new("网页", "https", "Demo.Web", "Demo")], 0, 0), existing);
+        Click(picker.SelectButton);
+        if (!picker.Summary.Text.Contains("已选 2 项") || !picker.Accept.IsEnabled || picker.SelectButton.IsEnabled)
+            throw new InvalidOperationException("Only unconfigured targets should be selected.");
+        Click(picker.Accept);
+        if (picker.SelectedRules is not [{ } rule] || !rule.Extensions.SequenceEqual([".jpg"]) ||
+            !rule.Protocols.SequenceEqual(["https"]) || !picker.ObserveAfterSave)
+            throw new InvalidOperationException("A partially covered group must save only the new formats.");
+        Console.WriteLine("Default picker skipped duplicate, conflicting and disabled targets before saving.");
     }
 }

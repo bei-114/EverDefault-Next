@@ -42,10 +42,11 @@ public partial class MainWindow
         UpdateRuleContext();
         Summary.Text = RuleWorkspace.Summary(_worker, Live, excluded?.Count ?? 0);
         UseLibrary.Content = RuleWorkspace.Button(_worker, Live);
-        UseLibrary.Visibility = System.Windows.Visibility.Visible;
+        UseLibrary.Visibility = _report.Rows.Count == 0
+            ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
         if (!Live && _worker?.Version == null && !_report.Data.Rules.Any(r => r.Enabled))
             Summary.Text = _report.Data.Rules.Count == 0 ? "还没有规则，选择「添加规则」开始。" : "所有规则均已停用";
-        UseLibrary.IsEnabled = state != null || _report.Data.Settings?.MonitoringEnabled == true &&
+        UseLibrary.IsEnabled = state?.Paused == true || _report.Data.Settings?.MonitoringEnabled == true &&
             _report.Rows.Any(r => excluded?.Contains(r.Id) != true && r.State is ReviewState.Ready or ReviewState.Review);
         UseLibrary.ToolTip = !UseLibrary.IsEnabled
             ? excluded?.Count == _report.Rows.Count ? "分工时跳过默认应用。请添加应用偏好或资源管理器规则。"

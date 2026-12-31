@@ -49,6 +49,7 @@ internal static class Program
             WorkerProbe.Verify(requireRemembered: true);
             return;
         }
+        LaunchEditChecks.Run();
         RecoveryProbe.Verify();
         var (observed, protectedReport) = WorkerProbe.Verify();
         var app = new App();

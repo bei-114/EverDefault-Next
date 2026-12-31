@@ -11,6 +11,10 @@ public partial class MainWindow
 {
     // Only assigned after a verified load. A JSON document cannot name a parent archive.
     private string? _editionVersion;
+    // Only remember lineage for edits made by this desktop. A JSON file or an
+    // arbitrary historical snapshot must not claim to be a current edit.
+    private readonly Dictionary<string, string> _editOrigins = new(StringComparer.Ordinal);
+    private string? Origin(string? version) => version == null ? null : _editOrigins.GetValueOrDefault(version);
     private static ReviewReport LocalReport(PreviewData data, PauseView? pause = null) =>
         Preview.Analyze(data, pause, new WindowsEnvironment().SystemVersion);
 
@@ -168,10 +172,18 @@ public partial class MainWindow
         var expected = _worker;
         var parent = home ? expected?.Version ?? _editionVersion : _editionVersion;
         var source = home && (parent == null || parent != _editionVersion) ? null : _report?.Data;
-        var direct = Live && (applyLive || run == WorkerAction.Check);
+        var direct = parent != null && expected?.Version == parent && (applyLive || run == WorkerAction.Check);
         if (direct && RuleWorkspace.HasGrants(expected) && !ConfirmDisarm()) return;
-        if (parent == null && !Confirm($"将规则、设置和可用的基线明文保存在本机？\n\n" +
-            $"{WindowsEnvironment.Root}\n\n" + (home ? "已有规则会保留，新规则将追加到列表。" : "可在备份与历史中查看之前的内容。"))) return;
+        var firstObservation = home && parent == null && run == WorkerAction.Check && expected?.Version == null;
+        if (parent == null)
+        {
+            string question = firstObservation
+                ? "保存并开始观察？\n\nNext 将自动连接后台，立即检查并记录变化。关闭窗口后仍会运行。" +
+                  "后台可能恢复之前记住的保护。不会改写默认应用。\n\n"
+                : "";
+            if (!Confirm(question + "将规则、设置和可用的基线明文保存在本机？\n" + WindowsEnvironment.Root +
+                (home ? "\n\n已有规则会保留，新规则将追加到列表。" : ""))) return;
+        }
         if (_closed || _busy) return;
         if (expected?.Revision != _worker?.Revision)
         {
@@ -202,9 +214,15 @@ public partial class MainWindow
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { failure = e.Message; }
             }
-            return (id, report, editions, applied, failure);
+            return (id, report, editions, applied, failure, basis);
         }, result =>
         {
+            if (result.applied == null && result.basis != null)
+            {
+                var origin = expected?.Version == result.basis ? result.basis : Origin(result.basis);
+                if (origin != null) _editOrigins[result.id] = origin;
+            }
+            firstObservation &= result.basis == null;
             UpdateVersions(result.editions, result.id);
             if (result.applied != null) Display(result.applied);
             ShowEdition(result.id, result.report);
@@ -250,14 +268,19 @@ public partial class MainWindow
             Status.Text = "已保存。所选规则尚未就绪，请先处理详情中的提示。";
             return;
         }
-        if (run == WorkerAction.Check) await ObserveLibrary();
+        if (run == WorkerAction.Check && firstObservation && UseLibrary.IsEnabled)
+            await LaunchRuleAsync(expected, saved, WorkerAction.Check);
+        else if (run == WorkerAction.Check) await ObserveLibrary();
         else await RequestProtection(run == WorkerAction.RepairOnce);
     }
 
     private string StartNotice(WorkerStatus? state)
     {
         var switching = state?.Version != null && state.Version != _editionVersion;
+        var losesPause = switching && Origin(_editionVersion) == null &&
+            (state!.Paused || state.RulePauses?.Count > 0);
         return (state == null ? "自动连接用户后台，可能先恢复上次观察和已记住的保护。关闭窗口后继续运行。\n" : "") +
+            (losesPause ? "恢复另一份规则将结束当前的临时暂停。\n" : "") +
             (switching ? "将替换正在运行的规则，清除全部授权（含已记住的授权），保留撤销记录。\n" : "") +
             (SkipsDefaultApps ? "与 2.x 分工时跳过全部默认应用规则。\n" : "") +
             (!Live ? $"列表中有 {_report!.Rows.Count} 条规则，将按范围和状态检查。其他规则不会获得写入权限。\n" : "");
@@ -315,7 +338,7 @@ public partial class MainWindow
         try
         {
             var expected = _worker?.Revision;
-            var editor = new RuleEditor(source, preference, editingLive: Live && source != null);
+            var editor = new RuleEditor(source, preference, editingLive: Live && source != null, split: SkipsDefaultApps);
             if (await PresentForm(editor) && editor.Result is { } result)
             {
                 if (source != null && expected != _worker?.Revision && (editor.RunAfterSave || editor.ApplyDisabled))
@@ -324,7 +347,7 @@ public partial class MainWindow
                         draftNotice: "编辑期间运行状态已变化。请核对草稿后再应用。");
                     return;
                 }
-                WorkerAction? run = !editor.RunAfterSave ? null :
+                WorkerAction? run = !editor.RunAfterSave ? null : editor.ObserveOnly ? WorkerAction.Check :
                     result is CustomRegistryRule { Action: RuleAction.Restore, OnMismatch: RuleAction.Restore }
                     ? result.Mode == RuleMode.Manual ? WorkerAction.RepairOnce : WorkerAction.Protect
                     : WorkerAction.Check;
@@ -338,9 +361,32 @@ public partial class MainWindow
 
     private async void OnAdopt(object sender, RoutedEventArgs args)
     {
-        var wizard = new DefaultPicker();
-        if (_preferences.SplitDefaults) wizard.UseSaveOnly();
-        if (await PresentForm(wizard)) await AddGroup(wizard.SelectedRules, wizard.ObserveAfterSave);
+        if (_busy || Editing) return;
+        var active = _worker?.Version;
+        var open = _editionVersion;
+        bool home = HomeTab.IsChecked == true;
+        var basis = home ? active ?? open : open;
+        PreviewData? data = _report?.Data;
+        if (home && (basis == null || basis != open))
+        {
+            data = null;
+            await RunAsync("正在核对已有规则…", () =>
+            {
+                var id = basis ?? _archive.Versions().FirstOrDefault();
+                return id == null ? RuleBook.New() : _archive.Load(id);
+            }, value => data = value);
+        }
+        if (data == null || _closed) return;
+        var wizard = new DefaultPicker(data.Rules);
+        if (sender is Button { Tag: string query }) wizard.Search.Text = query;
+        if (SkipsDefaultApps) wizard.UseSaveOnly();
+        if (!await PresentForm(wizard)) return;
+        if (active != _worker?.Version || open != _editionVersion || home != (HomeTab.IsChecked == true))
+        {
+            Status.Text = "当前规则已变化，请重新选择默认应用。";
+            return;
+        }
+        await AddGroup(wizard.SelectedRules, wizard.ObserveAfterSave);
     }
 
     private async void OnExplorer(object sender, RoutedEventArgs args)
@@ -352,8 +398,21 @@ public partial class MainWindow
     private async Task AddGroup(IReadOnlyList<RuleBase> rules, bool observe = false)
     {
         if (rules.Count != 0)
-            await SaveEdit(data => RuleBook.Merge(data, RuleBook.New() with { Rules = rules }),
+            await SaveEdit(data => MergeNewRules(data, rules),
                 rules[0].Id, HomeTab.IsChecked == true, observe ? WorkerAction.Check : null);
+    }
+
+    internal static PreviewData MergeNewRules(PreviewData data, IReadOnlyList<RuleBase> rules)
+    {
+        if (rules.Any(r => r is DefaultAppRule))
+        {
+            var coverage = new DefaultRuleCoverage(data.Rules);
+            foreach (var app in rules.OfType<DefaultAppRule>())
+                foreach (var target in app.Extensions.Concat(app.Protocols))
+                    if (coverage.Check(target, "") != DefaultCoverage.Available)
+                        throw new InvalidDataException($"已有规则涉及 {target}，请重新选择要添加的默认应用。");
+        }
+        return RuleBook.Merge(data, RuleBook.New() with { Rules = rules });
     }
 
     private bool StartWhenEnabled(RuleBase rule) =>

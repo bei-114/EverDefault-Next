@@ -231,6 +231,9 @@ public sealed class RuleDraft
     private static string MapText(DefaultAppRule app) => Join(app.ProgIdMap.Select(p => $"{p.Key}={p.Value}"));
     private static string[] Lines(string text) => text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
 
+    public (IReadOnlyList<string> Files, IReadOnlyList<string> Links) AssociationTargets() =>
+        (Tokens(Extensions, true), Tokens(Protocols, false));
+
     private static List<string> Tokens(string input, bool ext)
     {
         var values = new List<string>();

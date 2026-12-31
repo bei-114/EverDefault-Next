@@ -8,11 +8,19 @@ namespace EverDefault.Next.Desktop;
 
 public partial class DefaultPicker : RuleForm
 {
-    private sealed class Choice(DefaultAssociation item, bool selected, Action changed) : INotifyPropertyChanged
+    private sealed class Choice(DefaultAssociation item, DefaultCoverage coverage, bool selected, Action changed) : INotifyPropertyChanged
     {
-        private bool _selected = selected;
+        private bool _selected = coverage == DefaultCoverage.Available && selected;
         public DefaultAssociation Item { get; } = item;
-        public string Description => $"{Item.Label}，{Item.AppName}，{Item.ProgId}";
+        public bool CanAdd => coverage == DefaultCoverage.Available;
+        public string Badge => coverage switch
+        {
+            DefaultCoverage.Covered => "已添加",
+            DefaultCoverage.Disabled => "已停用",
+            DefaultCoverage.Conflict => "目标冲突",
+            _ => ""
+        };
+        public string Description => $"{Item.Label}，{Item.AppName}，{Item.ProgId}" + (CanAdd ? "" : "，" + Badge);
         public event PropertyChangedEventHandler? PropertyChanged;
 
         public bool Selected
@@ -27,20 +35,30 @@ public partial class DefaultPicker : RuleForm
         // Batch changes still notify the checkbox, but refresh the totals only once.
         public bool SetChecked(bool value)
         {
-            if (_selected == value) return false;
+            if (!CanAdd || _selected == value) return false;
             _selected = value;
             PropertyChanged?.Invoke(this, new(nameof(Selected)));
             return true;
         }
     }
 
-    private sealed record ChoiceGroup(string Title, Choice[] Rows);
+    private sealed record ChoiceGroup(string Title, Choice[] Rows)
+    {
+        public bool CanAdd => Rows.Any(row => row.CanAdd);
+    }
 
+    private readonly DefaultRuleCoverage _coverage;
     private Choice[] _items = [];
     private Choice[] _visible = [];
     private bool _busy;
 
-    public DefaultPicker() => InitializeComponent();
+    public DefaultPicker() : this([]) { }
+
+    public DefaultPicker(IEnumerable<RuleBase> existingRules)
+    {
+        _coverage = new DefaultRuleCoverage(existingRules);
+        InitializeComponent();
+    }
 
     internal void UseSaveOnly()
     {
@@ -48,7 +66,7 @@ public partial class DefaultPicker : RuleForm
         Accept.Visibility = Visibility.Collapsed;
     }
 
-    internal DefaultPicker(DefaultScan scan) : this()
+    internal DefaultPicker(DefaultScan scan, IEnumerable<RuleBase>? existingRules = null) : this(existingRules ?? [])
     {
         ShowScan(scan, new Dictionary<string, string>());
         Filter();
@@ -94,10 +112,12 @@ public partial class DefaultPicker : RuleForm
 
     private void ShowScan(DefaultScan scan, IReadOnlyDictionary<string, string> prior)
     {
-        _items = scan.Items.Select(item => new Choice(item,
+        _items = scan.Items.Select(item => new Choice(item, _coverage.Check(item.Target, item.ProgId),
             prior.TryGetValue(item.Target, out var id) &&
             string.Equals(id, item.ProgId, StringComparison.OrdinalIgnoreCase), UpdateSelection)).ToArray();
         Status.Text = $"另有 {scan.Missing} 项未指定、{scan.Unavailable} 项无法确认或已失效。";
+        if (_items.Any(c => !c.CanAdd))
+            Status.Text += "已添加、已停用或目标冲突的项目不可重复添加，请修改原规则。";
         if (_items.Count(c => c.Selected) < prior.Count)
             Status.Text += "已取消勾选发生变化或无法确认的关联。";
     }
@@ -109,7 +129,8 @@ public partial class DefaultPicker : RuleForm
 
     private void Filter()
     {
-        _visible = _items.Where(c => c.Item.Matches(Search.Text)).ToArray();
+        var query = Search.Text.Trim();
+        _visible = _items.Where(c => c.Item.Matches(query) || c.Badge.Contains(query)).ToArray();
         var byApp = ByApp.IsChecked == true;
         Groups.ItemsSource = _visible.GroupBy(c => byApp ? c.Item.AppName : c.Item.Category,
                 StringComparer.OrdinalIgnoreCase)
@@ -129,8 +150,8 @@ public partial class DefaultPicker : RuleForm
         var hidden = count - visibleSelected;
         Summary.Text = $"显示 {_visible.Length} / {_items.Length} 项，已选 {count} 项" +
             (hidden > 0 ? $"（其中 {hidden} 项已被筛选隐藏）" : "");
-        Accept.IsEnabled = ClearButton.IsEnabled = !_busy && count > 0;
-        SelectButton.IsEnabled = !_busy && visibleSelected < _visible.Length;
+        OnlySave.IsEnabled = Accept.IsEnabled = ClearButton.IsEnabled = !_busy && count > 0;
+        SelectButton.IsEnabled = !_busy && _visible.Any(c => c.CanAdd && !c.Selected);
     }
 
     private void OnSelectGroup(object sender, RoutedEventArgs e)
@@ -166,7 +187,7 @@ public partial class DefaultPicker : RuleForm
 
     private void OnAccept(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || !OnlySave.IsEnabled) return;
         ObserveAfterSave = sender == Accept && Accept.Visibility == Visibility.Visible;
         SelectedRules = DefaultCatalog.CreateRules(_items.Where(c => c.Selected).Select(c => c.Item));
         if (SelectedRules.Count > 0)

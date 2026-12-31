@@ -122,6 +122,33 @@ public sealed class RememberedGrantsTests : IDisposable
     }
 
     [WindowsFact]
+    public void RejectedLastEditRevokesProtectionEvenIfSelectionIsLocked()
+    {
+        var setting = Preference();
+        var version = Save(setting);
+        var empty = new EditionWriter(Root).Save(RuleBook.New(), version);
+        using (var worker = Open())
+        {
+            Apply(worker, WorkerAction.Activate, version);
+            Apply(worker, WorkerAction.ProtectRemembered, version, setting.Id);
+            AssertOnly(worker, setting.Id);
+            using (File.Open(Selection, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var result = worker.Execute(new(WorkerAction.ApplyEdits, worker.Status().Revision, empty)
+                    { BasedOn = version }, Start.AddSeconds(1));
+                Assert.NotNull(result.Error);
+                Assert.Equal(version, result.Status!.Version);
+            }
+            AssertInactive(worker);
+        }
+        _env.Data["Theme"] = "external";
+        using var restarted = Open(2);
+        AssertInactive(restarted);
+        Assert.Equal("external", _env.Data["Theme"]);
+        Assert.Equal(1, restarted.Status().Protection!.Pending);
+    }
+
+    [WindowsFact]
     public void SplitRestartRestoresOnlyApprovedPreferencesAndRevokesOnConflictingRules()
     {
         var setting = Preference();

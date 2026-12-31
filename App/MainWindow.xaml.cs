@@ -124,6 +124,11 @@ public partial class MainWindow : Window
         WarningText.Text = string.Join(Environment.NewLine, data.Warnings);
 
         SetRows(report);
+        bool empty = report.Rows.Count == 0;
+        EmptyLibrary.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        RulePanels.Visibility = RuleMetrics.Visibility = LibraryMenu.Visibility =
+            empty ? Visibility.Collapsed : Visibility.Visible;
+        if (empty) UseLibrary.Visibility = Visibility.Collapsed;
         UpdateRuleContext();
         ResultsTab.IsEnabled = Dismiss.IsEnabled = true;
         ShowRuleList();

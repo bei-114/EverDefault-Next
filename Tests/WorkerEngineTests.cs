@@ -555,6 +555,98 @@ public sealed class WorkerEngineTests : IDisposable
     }
 
     [Fact]
+    public void LockedSelectionRejectsLastEditUntilTheStopCanBeCommitted()
+    {
+        var version = Capture();
+        var data = new HandoverStore(Root).Load(version);
+        var empty = new EditionWriter(Root).Save(RuleBook.Remove(data, Assert.Single(data.Rules).Id), version);
+        using (var worker = Open())
+        {
+            var live = Apply(worker, WorkerAction.Activate, 0, version);
+            var edit = new WorkerRequest(WorkerAction.ApplyEdits, live.Revision, empty) { BasedOn = version };
+            using (File.Open(Path.Combine(Root, "selection.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var refused = worker.Execute(edit, At(10));
+                Assert.Contains("仍在观察", refused.Error);
+                Assert.Equal(version, refused.Status!.Version);
+                Assert.False(Assert.Single(_environment.Feeds).Closed);
+            }
+            Assert.Equal(version, new RuntimeJournal(Root).ReadSelection()!.Version);
+            var retried = worker.Execute(edit with { Revision = worker.Status().Revision }, At(20));
+            Assert.Null(retried.Error);
+            Assert.Null(retried.Status!.Version);
+            Assert.True(Assert.Single(_environment.Feeds).Closed);
+        }
+        using var reopened = Open(30);
+        Assert.Null(reopened.Status().Version);
+    }
+
+    [Fact]
+    public void LockedSelectionDoesNotPreventForcedReleaseOnScopeConflict()
+    {
+        var version = Capture();
+        using var worker = Open();
+        Apply(worker, WorkerAction.Activate, 0, version);
+        using var locked = File.Open(Path.Combine(Root, "selection.json"), FileMode.Open, FileAccess.Read, FileShare.Read);
+        _environment.Legacy = true;
+        worker.Tick(At(1200));
+        Assert.True(worker.Status().ScopeBlocked);
+        Assert.Null(worker.Status().Version);
+        Assert.True(Assert.Single(_environment.Feeds).Closed);
+        Assert.Contains("无法保存退出状态", worker.Status().Notice);
+    }
+
+    [Fact]
+    public void DisabledRuleDoesNotAppearInThePauseCountdown()
+    {
+        var version = Capture(withManual: true);
+        var data = new HandoverStore(Root).Load(version);
+        var id = data.Rules[0].Id;
+        var writer = new EditionWriter(Root);
+        var disabled = writer.Save(RuleBook.SetEnabled(data, id, false), version);
+        using (var worker = Open())
+        {
+            var live = Apply(worker, WorkerAction.Activate, 0, version);
+            var pause = worker.Execute(new(WorkerAction.PauseRule, live.Revision, version, RuleId: id), At(5));
+            Assert.Null(pause.Error);
+            Assert.Single(pause.Status!.RulePauses!);
+            Assert.Null(worker.Execute(new(WorkerAction.ApplyEdits, pause.Status.Revision, disabled)
+                { BasedOn = version }, At(10)).Error);
+            Assert.Empty(worker.Status().RulePauses!);
+        }
+        using var reopened = Open(20);
+        Assert.Empty(reopened.Status().RulePauses!);
+        var enabled = writer.Save(RuleBook.SetEnabled(data, id, true), disabled);
+        Assert.Null(reopened.Execute(new(WorkerAction.ApplyEdits, reopened.Status().Revision, enabled)
+            { BasedOn = disabled }, At(30)).Error);
+        Assert.Equal(At(3600005), Assert.Single(reopened.Status().RulePauses!).Value);
+    }
+
+    [Theory]
+    [InlineData(10, 10000)]
+    [InlineData(20, 29000)]
+    public void LiveEditCarriesOnlyUnchangedScheduleDeadlinesAcrossRestart(int interval, int expectedDue)
+    {
+        var version = Capture(RuleMode.Schedule, withManual: true);
+        var data = new HandoverStore(Root).Load(version);
+        var changed = RuleBook.SetEnabled(data, data.Rules[1].Id, false);
+        changed.Rules[0].IntervalSeconds = interval;
+        var saved = new EditionWriter(Root).Save(changed, version);
+        using (var worker = Open())
+        {
+            var live = Apply(worker, WorkerAction.Activate, 0, version);
+            Assert.Null(worker.Execute(new(WorkerAction.ApplyEdits, live.Revision, saved)
+                { BasedOn = version }, At(9000)).Error);
+        }
+        using var restarted = Open(9500);
+        Assert.Equal(saved, restarted.Status().Version);
+        restarted.Tick(At(expectedDue - 1));
+        Assert.Empty(_environment.Calls);
+        restarted.Tick(At(expectedDue));
+        Assert.Equal("Schedule", Assert.Single(_environment.Calls));
+    }
+
+    [Fact]
     public void LiveEditPreservesPausesOnlyForSurvivingRules()
     {
         var version = Capture(withManual: true);

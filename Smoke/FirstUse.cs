@@ -123,7 +123,8 @@ internal static class FirstUse
         {
             await Task.Delay(65);
             var handle = GetLastActivePopup(owner);
-            if (handle == owner || handle == IntPtr.Zero || last == handle) continue;
+            if (handle == owner || handle == IntPtr.Zero) { last = IntPtr.Zero; continue; }
+            if (last == handle) continue;
             try
             {
                 var popup = AutomationElement.FromHandle(handle);
@@ -133,6 +134,7 @@ internal static class FirstUse
                     .Cast<AutomationElement>().Select(c => c.Current.Name));
                 var yes = popup.FindFirst(TreeScope.Children,
                     new PropertyCondition(AutomationElement.AutomationIdProperty, "6"));
+                if (string.IsNullOrWhiteSpace(message)) continue;
                 if (popup.Current.Name != "EverDefault Next" || yes == null ||
                     !(message.Contains("明文保存在本机") || message.Contains("开始观察并立即检查") ||
                       message.Contains("移除“" + Renamed + "”")))
@@ -180,7 +182,8 @@ internal static class FirstUse
         await Task.Delay(120);
         var hint = ((TextBlock)Editor.FindName("Feedback")).Text;
         Console.WriteLine("FirstUse Next: validation text " + hint);
-        if (!hint.Contains("ProgId", StringComparison.OrdinalIgnoreCase) && !hint.Contains("标识"))
+        if (((RadioButton)Editor.FindName("Advanced")).IsChecked == true ||
+            !hint.Contains("ProgId", StringComparison.OrdinalIgnoreCase) && !hint.Contains("标识"))
             throw new InvalidOperationException("Missing feedback on absent ProgId. " + hint);
         Console.WriteLine($"FirstUse Next: missing app ID | {hint} | advanced={((RadioButton)Editor.FindName("Advanced")).IsChecked}");
         Capture("02-validation");
@@ -213,7 +216,7 @@ internal static class FirstUse
         Click("启用并观察");
         await Until("re-enabled", () => Selected == Renamed && Badge == "观察中");
         Click("删除");
-        await Until("deleted", () => Rows.Items.Count == 0 && Find<TextBlock>("EmptyResults").IsVisible);
+        await Until("deleted", () => Rows.Items.Count == 0 && Find<FrameworkElement>("EmptyLibrary").IsVisible);
         Capture("05-empty");
         var status = await WorkerHost.SendAsync(WindowsEnvironment.PipeName, new(WorkerAction.Status));
         if (status.Status is not { Version: null, Watchers: 0 } || status.Error != null)
