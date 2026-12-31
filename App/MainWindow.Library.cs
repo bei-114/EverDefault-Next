@@ -165,8 +165,8 @@ public partial class MainWindow
     private string StartNotice(WorkerStatus? state)
     {
         var switching = state?.Version != null && state.Version != _editionVersion;
-        return (state == null ? "自动启动用户后台，关闭窗口后继续运行，可能先恢复上次的观察。\n" : "") +
-            (switching ? "将替换正在运行的规则，取消原有修复授权，保留撤销记录。\n" : "") +
+        return (state == null ? "自动连接用户后台，可能先恢复上次观察和已记住的保护。关闭窗口后继续运行。\n" : "") +
+            (switching ? "将替换正在运行的规则，清除全部授权（含已记住的授权），保留撤销记录。\n" : "") +
             (!Live ? $"启用当前库的 {_report!.Rows.Count} 条规则，按各自状态检查。其他规则不会获得写入权限。\n" : "");
     }
 

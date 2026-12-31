@@ -93,7 +93,7 @@ public partial class SettingsView : UserControl
         LoadSettings(IsLoaded ? NextPreferences.Load() : _current, IsLoaded);
     }
 
-    public static bool CanHideOnLogin()
+    public static bool HasCurrentLoginShortcut()
     {
         try { return LoginShortcut.ForCurrentUser().Read() == LoginKind.Current; }
         catch (Exception) { return false; }
@@ -111,7 +111,7 @@ public partial class SettingsView : UserControl
             HideLogin.IsChecked = _login == LoginKind.Current && _current.HideOnLogin;
             LoginStatus.Text = _login switch
             {
-                LoginKind.Legacy => "检测到旧版快捷方式。选择仅显示托盘时，将请求升级该快捷方式。",
+                LoginKind.Legacy => "请保存设置并确认升级旧版快捷方式，才能在登录时自动恢复保护。",
                 LoginKind.Current => "已添加快捷方式。Windows 仍可单独禁用启动项。",
                 _ => "未添加快捷方式。变更前会再次请求确认。"
             };
@@ -131,16 +131,17 @@ public partial class SettingsView : UserControl
         bool enable = Login.IsChecked == true;
         bool hide = _shortcut == null ? _current.HideOnLogin : enable && HideLogin.IsChecked == true;
         bool change = _shortcut != null && (enable != (_login != LoginKind.None) ||
-            enable && (hide != _current.HideOnLogin || hide && _login == LoginKind.Legacy));
+            enable && (hide != _current.HideOnLogin || _login == LoginKind.Legacy));
         if (change)
         {
-            var message = !enable ? "从当前用户的启动文件夹移除 EverDefault Next 快捷方式？"
+            var message = !enable ? "从当前用户的启动文件夹移除 EverDefault Next 快捷方式？\n下次登录不再自动启动，已记住的授权仍保留。"
                 : (_login switch
                 {
                     LoginKind.None => "在当前用户的启动文件夹创建 EverDefault Next 快捷方式？",
                     LoginKind.Legacy => "将当前用户的旧版快捷方式升级为可识别登录启动的快捷方式？",
                     _ => "更改登录时的窗口显示方式？"
-                }) + (hide ? "\n下次登录将仅显示托盘图标，可点击图标打开主窗口。" : "\n下次登录将显示主窗口。");
+                }) + (hide ? "\n下次登录将仅显示托盘图标，可点击图标打开主窗口。" : "\n下次登录将显示主窗口。") +
+                "\n登录时仅自动恢复已明确选择「记住授权」的规则。";
             if (MessageBox.Show(Window.GetWindow(this), message + "\n\n" + _shortcut!.Executable, "确认更改登录启动",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
@@ -169,7 +170,7 @@ public partial class SettingsView : UserControl
             try { _shortcut!.Apply(_login, enable); }
             catch (Exception)
             {
-                if (next.HideOnLogin && !CanHideOnLogin())
+                if (next.HideOnLogin && !HasCurrentLoginShortcut())
                 {
                     next = next with { HideOnLogin = false };
                     try { next.Save(); }

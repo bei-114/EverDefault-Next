@@ -29,6 +29,11 @@ internal static class Program
             WorkerProbe.Host(Guid.Parse(token));
             return;
         }
+        if (args is ["--verify-remembered"])
+        {
+            WorkerProbe.Verify(requireRemembered: true);
+            return;
+        }
         RecoveryProbe.Verify();
         var (observed, protectedReport) = WorkerProbe.Verify();
         var app = new App();
@@ -190,6 +195,49 @@ internal static class Program
         Check(Control<TextBlock>("RuleStatus").Text == "保护中" &&
             (string)Control<RadioButton>("ReadyFilter").Content == "1", "live badges reflect actual grant");
         Render("armed");
+        Check(Control<Button>("RememberRule").Visibility == Visibility.Visible &&
+            Control<Button>("RememberRule").IsEnabled && Control<Button>("ForgetRule").IsEnabled &&
+            Control<Button>("LoginSettings").Visibility == Visibility.Collapsed, "remember a session grant");
+        var targets = new[] { @"HKCU\Software\Demo\Editor  ·  Theme" + "\nString   \"dark\"" };
+        var review = window.BuildReviewDialog("确认启用主动保护",
+            "现在修复，并在检测到变化时自动修复。请核对下列目标与内容。原值会明文保存在本机，多个值可能只完成部分修复。",
+            targets, offerRemember: true);
+        var optIn = (CheckBox)review.FindName("RememberAuthorization");
+        var accept = (Button)review.FindName("ConfirmReview");
+        Check(optIn.IsChecked == false && accept.IsEnabled && (string)accept.Content == review.Title, "session only by default");
+        Render("consent", 604, 440, review);
+        optIn.IsChecked = true;
+        Check(accept.IsEnabled && (string)accept.Content == "确认保护并记住", "explicit remembered consent");
+        optIn.IsChecked = false;
+        Check((string)accept.Content == review.Title, "opt out before confirmation");
+        var upgrade = window.BuildReviewDialog("确认记住授权", "", targets, offerRemember: true, upgrading: true);
+        var upgradeButton = (Button)upgrade.FindName("ConfirmReview");
+        Check(!upgradeButton.IsEnabled, "no implicit upgrade");
+        ((CheckBox)upgrade.FindName("RememberAuthorization")).IsChecked = true;
+        Check(upgradeButton.IsEnabled, "allow explicit upgrade");
+        Check(window.BuildReviewDialog("确认修复一次", "", targets).FindName("RememberAuthorization") == null,
+            "one-time repairs cannot create grants");
+        window.ShowRuntime(observed with { Revision = Guid.NewGuid(),
+            Protection = observed.Protection! with { Remembered = [protectedReport.Rows[0].Id] } }, [observed.Version!]);
+        Check(Control<Button>("RememberRule").Visibility == Visibility.Collapsed &&
+            Control<Button>("LoginSettings").Visibility == Visibility.Visible &&
+            Control<Button>("ForgetRule").IsEnabled && (string)Control<Button>("ForgetRule").Content == "停止并忘记",
+            "remembered grant has a visible revocation path");
+        Render("remembered");
+        window.ShowRuntime(observed, [observed.Version!]);
+        var legacyBackend = observed with { Protection = observed.Protection! with { Armed = [], SupportsRemembering = false } };
+        bool legacyCommand = false;
+        try
+        {
+            RuleLaunch.Execute(null, observed.Version!, WorkerAction.ProtectRemembered, protectedReport.Rows[0].Id,
+                () => legacyBackend, _ => { legacyCommand = true; return legacyBackend; });
+            throw new InvalidDataException("Unexpected grant with old backend.");
+        }
+        catch (InvalidOperationException ex) when (ex.Message == RuleLaunch.UpgradeNotice)
+        {
+            Check(!legacyCommand, "no silent fallback to an ordinary grant");
+        }
+        Console.WriteLine("Remembered consent, session default, upgrade, revocation and legacy worker UI passed.");
         Control<ListBox>("Rules").SelectedIndex = 1;
         Check(Control<Button>("ProtectRule").IsEnabled, "eligible schedule");
         Render("protection");

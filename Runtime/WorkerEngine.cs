@@ -1,7 +1,7 @@
 namespace EverDefault.Next;
 
 /// <summary>All commands and ticks are serialized by WorkerHost.</summary>
-public sealed class WorkerEngine : IDisposable
+public sealed partial class WorkerEngine : IDisposable
 {
     private readonly HandoverStore _versions;
     private readonly RuntimeJournal _journal;
@@ -21,6 +21,7 @@ public sealed class WorkerEngine : IDisposable
     public WorkerEngine(string root, IRuntimeEnvironment environment, string mode, DateTime now)
     {
         _environment = environment;
+        _root = Path.GetFullPath(root);
         _mode = mode;
         _versions = new HandoverStore(root);
         _journal = new RuntimeJournal(root);
@@ -38,12 +39,18 @@ public sealed class WorkerEngine : IDisposable
                     Release("检测到 2.x 后台或无法确认其状态，Next 未启动观察。");
                     return;
                 }
+                var remembered = ReadGrants(state);
+                // First commit observation without grants. An interruption or a
+                // failed repair during revalidation must not create a retry loop.
                 Activate(version, state.Paused, now, state.Overrides);
+                if (state.Grants != null) RestoreGrants(remembered, now);
             }
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
+            _protection.Disarm();
             _notice = "上次版本恢复失败，已停止观察并保留原文件。请重新选择有效的版本。";
+            InvalidateGrants();
         }
     }
 
@@ -89,13 +96,14 @@ public sealed class WorkerEngine : IDisposable
 
         var previous = _active;
         _protection.Disarm();
+        _notice = null;
+        InvalidateGrants();
         _active = candidate;
         _overrides = overrides;
         previous?.Dispose();
         _revision = Guid.NewGuid();
         _checkLegacy = now.AddSeconds(1);
         _flush = now.AddSeconds(2);
-        _notice = null;
         _legacyBlocked = false;
     }
 
@@ -109,6 +117,7 @@ public sealed class WorkerEngine : IDisposable
         _active = null;
         _revision = Guid.NewGuid();
         _notice = notice;
+        InvalidateGrants();
         try { _journal.Select(null, false); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -135,6 +144,7 @@ public sealed class WorkerEngine : IDisposable
         // never leave an old write grant alive after the user asks to pause.
         _protection.Disarm();
         _revision = Guid.NewGuid();
+        ClearConsent();
         try
         {
             var until = request.Action is WorkerAction.PauseHour or WorkerAction.PauseRule
@@ -162,22 +172,36 @@ public sealed class WorkerEngine : IDisposable
             switch (request.Action)
             {
                 case WorkerAction.Status: break;
+                case WorkerAction.ForgetRule:
+                    if (_active == null || request.Version != _active.Version || _legacyBlocked)
+                        throw new InvalidOperationException("请选择当前运行的规则。");
+                    _protection.Forget(request.RuleId);
+                    _notice = null;
+                    _revision = Guid.NewGuid();
+                    ReconcileGrants();
+                    break;
+                case WorkerAction.ProtectRemembered:
                 case WorkerAction.Protect:
                 case WorkerAction.RepairOnce:
                     if (_active == null || _legacyBlocked || request.Version != _active.Version)
                         throw new InvalidOperationException("保护版本与当前运行版本不一致。");
                     _revision = Guid.NewGuid();
-                    _protection.Enable(_active, request.RuleId, now, request.Action == WorkerAction.RepairOnce);
+                    if (request.Action == WorkerAction.ProtectRemembered)
+                        Remember(_active, request.RuleId, now);
+                    else
+                        _protection.Enable(_active, request.RuleId, now, request.Action == WorkerAction.RepairOnce);
                     break;
                 case WorkerAction.Disarm:
                     _protection.Disarm();
                     _revision = Guid.NewGuid();
+                    ClearConsent();
                     break;
                 case WorkerAction.Undo:
                 case WorkerAction.KeepChanges:
                     if (request.Version == null || request.Version != _protection.Status.JournalVersion)
                         throw new InvalidOperationException("撤销记录版本不一致，请刷新后重试。");
                     _revision = Guid.NewGuid();
+                    ClearConsent();
                     _protection.Resolve(request.Version, request.Action == WorkerAction.Undo);
                     break;
                 case WorkerAction.Activate:
@@ -209,6 +233,8 @@ public sealed class WorkerEngine : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            // A failed repair or journal read can itself disarm a rule.
+            PruneStoppedRules();
             return new(Status(), ex is InvalidDataException or InvalidOperationException
                 ? ex.Message : "操作未完成，请检查版本完整性和目录权限。");
         }
@@ -236,6 +262,7 @@ public sealed class WorkerEngine : IDisposable
         var before = _protection.Status;
         _active.Tick(now);
         var after = _protection.Status;
+        if (before.Armed.Length != after.Armed.Length) PruneStoppedRules();
         if (before.Pending != after.Pending || before.Armed.Length != after.Armed.Length ||
             before.JournalFault != after.JournalFault) _revision = Guid.NewGuid();
         if (!_active.Dirty || now < _flush) return;
@@ -255,7 +282,10 @@ public sealed class WorkerEngine : IDisposable
     {
         var current = _active?.Status(_revision, _mode, _notice) ??
             new WorkerStatus(_revision, null, _mode, false, 0, 0, 0, 0, 0, 0, 0, _notice, []);
-        return current with { Protection = _protection.Status };
+        return current with { Protection = _protection.Status with
+        {
+            Remembered = _remembered.ToArray(), SupportsRemembering = SupportsRemembering
+        } };
     }
 
     public void Dispose()

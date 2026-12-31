@@ -70,6 +70,56 @@ public sealed class ActiveProtectionWindowsTests
     }
 
     [WindowsCiFact]
+    public void RememberedGrantRechecksRealPreferenceOnWorkerRestart()
+    {
+        Assert.True(HostedCi);
+        var subKey = @"Software\EverDefaultNextTests\" + Guid.NewGuid().ToString("N");
+        var rule = new CustomRegistryRule
+        {
+            Name = "配色", Mode = RuleMode.Monitor, Action = RuleAction.Restore,
+            OnMismatch = RuleAction.Restore, KeyPatterns = [@"HKCU\" + subKey], ValueName = "Color",
+            MatchType = ValueMatchType.Exact, ExpectedKind = "DWord", ExpectedData = "42"
+        };
+        Assert.True(ProtectionPolicy.IsAllowed(new ValueTarget(subKey, rule.ValueName)));
+        using (var existing = WinRegistry.CurrentUser.OpenSubKey(subKey, false)) Assert.Null(existing);
+        var temp = Directory.CreateTempSubdirectory("ed-remember-ci-");
+        try
+        {
+            var root = Path.Combine(temp.FullName, "runtime");
+            var version = Capture(temp.FullName, root, rule);
+            WorkerStatus Send(WorkerEngine worker, WorkerAction action, Guid id = default)
+            {
+                var reply = worker.Execute(new(action, worker.Status().Revision, version, RuleId: id), DateTime.UtcNow);
+                Assert.Null(reply.Error);
+                return Assert.IsType<WorkerStatus>(reply.Status);
+            }
+            using var key = WinRegistry.CurrentUser.CreateSubKey(subKey);
+            key.SetValue("Color", 11, RegistryValueKind.DWord);
+            using (var first = new WorkerEngine(root, new HostedEnvironment(), "用户进程", DateTime.UtcNow))
+            {
+                Send(first, WorkerAction.Activate);
+                var state = Send(first, WorkerAction.ProtectRemembered, rule.Id);
+                Assert.Equal(rule.Id, Assert.Single(state.Protection!.Remembered));
+                Assert.Equal(42, key.GetValue("Color"));
+            }
+            key.SetValue("Color", 73, RegistryValueKind.DWord);
+            Assert.True(RememberedGrants.CanResume(root));
+            using var second = new WorkerEngine(root, new HostedEnvironment(), "用户进程", DateTime.UtcNow);
+            Assert.Equal(rule.Id, Assert.Single(second.Status().Protection!.Armed));
+            Assert.Equal(42, key.GetValue("Color"));
+            var undone = Send(second, WorkerAction.Undo);
+            Assert.Empty(undone.Protection!.Remembered);
+            Assert.False(RememberedGrants.CanResume(root));
+            Assert.Equal(11, key.GetValue("Color"));
+        }
+        finally
+        {
+            WinRegistry.CurrentUser.DeleteSubKey(subKey, throwOnMissingSubKey: false);
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [WindowsCiFact]
     public async Task NativeChangeRequiresConsentAndUndoRestoresThePreGrantValue()
     {
         Assert.True(HostedCi);

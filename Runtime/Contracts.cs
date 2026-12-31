@@ -19,7 +19,9 @@ public sealed record WorkerStatus(Guid Revision, string? Version, string Mode, b
 public enum WorkerAction
 {
     Status, Activate, Pause, Resume, Check, ReturnToLegacy, Stop,
-    Protect, Disarm, RepairOnce, Undo, KeepChanges, PauseHour, PauseRule, ResumeRule
+    Protect, Disarm, RepairOnce, Undo, KeepChanges, PauseHour, PauseRule, ResumeRule,
+    // Appended to keep the v3 wire values stable. Older workers reject new actions.
+    ProtectRemembered, ForgetRule
 }
 public sealed record WorkerRequest(WorkerAction Action, Guid Revision = default, string? Version = null,
     [property: System.Text.Json.Serialization.JsonRequired] int Protocol = 3, Guid RuleId = default);

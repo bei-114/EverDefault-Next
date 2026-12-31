@@ -5,7 +5,8 @@ namespace EverDefault.Next;
 
 internal sealed record PauseOverrides(DateTime? Global, Dictionary<Guid, DateTime> Rules);
 internal sealed record Selection(int Schema, string? Version, bool Paused,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PauseOverrides? Overrides = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PauseOverrides? Overrides = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Grants = null);
 internal sealed record Progress(int Schema, string Version, Dictionary<Guid, DateTime> Due, long Checks, Observation[] Recent);
 
 // The selection is committed last. Its referenced tree is immutable and the
@@ -49,8 +50,16 @@ internal sealed class RuntimeJournal(string root)
         return value;
     }
 
-    public void Select(string? version, bool paused, PauseOverrides? overrides = null) =>
-        Write(SelectionFile, new Selection(1, version, paused, overrides));
+    public void Select(string? version, bool paused, PauseOverrides? overrides = null, string? grants = null) =>
+        Write(SelectionFile, new Selection(1, version, paused, overrides, grants));
+
+    // A separate generation makes a stale selection unusable after revocation,
+    // even when a concurrent reader prevents replacement of selection.json.
+    private string GrantEpochFile => Path.Combine(root, "grant-epoch.json");
+    public Guid GrantEpoch => Read<Epoch>(GrantEpochFile)?.Id ?? Guid.Empty;
+    private sealed record Epoch(Guid Id);
+    public void PublishEpoch(Guid id) => Write(GrantEpochFile, new Epoch(id));
+    public void RevokeEpoch() => File.Delete(GrantEpochFile);
     public void Save(Progress state) => Write(ProgressFile(state.Version), state);
 
     private static T? Read<T>(string file) where T : class

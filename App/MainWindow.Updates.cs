@@ -11,16 +11,55 @@ public partial class MainWindow
     internal void StartDesktop(bool login)
     {
         ApplyPreferences(_preferences);
-        bool shortcut = login && _preferences.HideOnLogin && SettingsView.CanHideOnLogin();
+        bool shortcut = login && SettingsView.HasCurrentLoginShortcut();
         if (!DesktopSession.StartInTray(login, _preferences, shortcut, _tray?.IsAvailable == true))
             Show();
-        // A hidden login never starts a worker or grants repair permissions.
-        // Its notification and update timers cannot depend on Window.Loaded.
+        // A hidden desktop does not receive Window.Loaded. Claim the first
+        // status poll before RefreshWorker starts loading the version list.
         _refresh.Start();
+        _ = ResumeAtLoginAsync(login, shortcut);
         RefreshWorker(this, new RoutedEventArgs());
         _updateTimer.Tick += async (_, _) => await CheckUpdatesAsync();
         _updateTimer.Start();
         _ = CheckUpdatesAsync();
+    }
+
+    private async Task ResumeAtLoginAsync(bool login, bool shortcut)
+    {
+        if (_polling) return;
+        var epoch = _epoch;
+        bool StillIdle() => !_closed && !_exit && !_busy && _epoch == epoch && _child == null && _worker == null;
+        async Task Connect()
+        {
+            var status = await Send(new(WorkerAction.Status));
+            if (StillIdle()) Display(status);
+        }
+        static Task<bool> Eligible() => Task.Run(() =>
+        {
+            var environment = new WindowsEnvironment();
+            return DesktopSession.CanResume(WindowsEnvironment.Root, environment.Values != null,
+                environment.LegacyRunning, RememberedGrants.CanResume);
+        });
+
+        _polling = true;
+        try
+        {
+            if (!await DesktopSession.NeedsLoginWorkerAsync(login, shortcut, Connect, Eligible, StillIdle)) return;
+            // The user may have disabled startup or issued a command while we waited.
+            if (!SettingsView.HasCurrentLoginShortcut() || !StillIdle()) return;
+            await StartBackgroundAsync();
+            if (!_closed && _worker?.Protection is { } protections)
+            {
+                int count = protections.Armed.Intersect(protections.Remembered).Count();
+                Status.Text = count > 0 ? $"已在登录时恢复 {count} 条保护。" :
+                    "后台已连接，未恢复主动保护。请到「后台与保护」查看原因。";
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (StillIdle()) Status.Text = "未能确认登录保护状态，请在「后台与保护」中检查。";
+        }
+        finally { _polling = false; }
     }
 
     private async Task CheckUpdatesAsync()

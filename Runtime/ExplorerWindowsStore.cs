@@ -213,8 +213,8 @@ internal class ExplorerWindowsStore : IExplorerStore
         });
     }
 
-    public byte[] Protect(byte[] data) => ExplorerDataProtection.Transform(data, protect: true);
-    public byte[] Unprotect(byte[] data) => ExplorerDataProtection.Transform(data, protect: false);
+    public byte[] Protect(byte[] data) => UserDataProtection.Transform(data, protect: true);
+    public byte[] Unprotect(byte[] data) => UserDataProtection.Transform(data, protect: false);
 
     [DllImport("advapi32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
     private static extern int RegOpenKeyExW(SafeRegistryHandle parent, string name, int options, int access,

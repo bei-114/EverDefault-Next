@@ -49,7 +49,7 @@
                                    VerticalAlignment="Center" Margin="9,0,14,0" />
                         <Border Width="1" Height="18" Background="{DynamicResource CardBorderBrush}" />
                         <Border Background="{DynamicResource AccentSubtleBrush}" CornerRadius="4" Padding="8,3" Margin="14,0">
-                            <TextBlock Text="Preview 6" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
+                            <TextBlock Text="Preview 7" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
                         </Border>
                     </StackPanel>
                 </DockPanel>
@@ -333,10 +333,17 @@
                                             <StackPanel x:Name="ProtectionDetail" Visibility="Collapsed" Margin="0,8,0,0">
                                                 <TextBlock x:Name="RuleProtectionInfo" TextWrapping="Wrap" Margin="0,0,0,7" />
                                                 <WrapPanel>
-                                                    <Button x:Name="ProtectRule" Content="启用保护" Style="{StaticResource Primary}" Click="OnProtectRule" />
-                                                    <Button x:Name="RepairRule" Content="修复一次" Margin="7,0,0,0" Click="OnProtectRule" />
+                                                    <Button x:Name="ProtectRule" Content="启用保护" Style="{StaticResource Primary}" Click="OnProtectRule" Margin="0,0,6,4" />
+                                                    <Button x:Name="RememberRule" Content="记住授权" Style="{StaticResource Primary}" Click="OnProtectRule"
+                                                            Visibility="Collapsed" Padding="10,5" Margin="0,0,6,4" />
+                                                    <Button x:Name="ForgetRule" Content="停止并忘记" Click="OnForgetRule"
+                                                            Visibility="Collapsed" Padding="9,5" Margin="0,0,6,4" />
+                                                    <Button x:Name="RepairRule" Content="修复一次" Click="OnProtectRule" Padding="9,5" Margin="0,0,0,4" />
                                                     <Button x:Name="DefaultApps" Content="打开 Windows 默认应用" Click="OpenDefaults" />
                                                 </WrapPanel>
+                                                <Button x:Name="LoginSettings" Visibility="Collapsed" Click="OpenLoginSettings"
+                                                        HorizontalAlignment="Left" Style="{StaticResource Quiet}" Padding="0,4"
+                                                        Foreground="{DynamicResource AccentTextBrush}" Content="查看登录启动设置  →" />
                                             </StackPanel>
                                             <Button x:Name="CaptureBaseline" Content="采集当前偏好作为基线…" Visibility="Collapsed"
                                                     HorizontalAlignment="Left" Click="OnBaseline" Margin="0,8,0,0" />
@@ -384,7 +391,7 @@
                                 <TextBlock Text="后台与保护" Style="{StaticResource Heading}" />
                             </DockPanel>
                             <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,14"
-                                       Text="启用归档后默认只观察。确认保护的规则在窗口关闭后仍可运行，暂停、切换或重启会取消授权。" />
+                                       Text="启用版本默认只观察。普通用户后台重启时只恢复已记住的授权。暂停、切换版本或手动停止后台会清除所有授权。" />
                             <Border Style="{StaticResource CardPanel}">
                                 <StackPanel>
                                     <DockPanel>
@@ -411,7 +418,7 @@
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource SectionHeader}" Text="版本切换" />
                                     <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,10"
-                                               Text="选择已保存的规则库或归档离线目录。启用前请先退出 2.x 后台。切换版本会取消已有的写入授权。" />
+                                               Text="选择已保存的规则库或归档离线目录。启用前请先退出 2.x 后台。切换版本会清除本次和已记住的授权。" />
                                     <DockPanel>
                                         <Button DockPanel.Dock="Right" Content="归档离线目录" Margin="10,0,0,0" Click="ArchiveVersion" />
                                         <ComboBox x:Name="Versions" VerticalContentAlignment="Center" MinHeight="32"

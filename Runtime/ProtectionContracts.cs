@@ -16,4 +16,8 @@ public interface IValueStore
 }
 
 public sealed record ProtectionStatus(bool Available, Guid[] Armed, int Pending, string? JournalVersion,
-    string? Message, bool JournalFault = false);
+    string? Message, bool JournalFault = false)
+{
+    public Guid[] Remembered { get; init; } = [];
+    public bool SupportsRemembering { get; init; }
+}

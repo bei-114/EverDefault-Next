@@ -3,8 +3,8 @@ using EverDefault.Core.Model;
 namespace EverDefault.Next;
 
 /// <summary>
-/// One worker owns the journal. User consent is session-only. Neither the IPC
-/// protocol nor the journal can introduce a new target into a rule's plan.
+/// One worker owns the journal. Every grant, including a remembered one,
+/// resolves to an allowed plan from the active archive. No targets come from IPC.
 /// </summary>
 internal sealed class ActiveProtection
 {
@@ -25,7 +25,7 @@ internal sealed class ActiveProtection
         _legacyRunning = legacyRunning;
         Refresh();
         if (_pending.Count > 0)
-            _message = "上次的撤销记录仍保留。未自动恢复写入授权。";
+            _message = "上次的撤销记录仍保留。";
     }
 
     public ProtectionStatus Status => new(_store != null && !_journalFault, _armed.Keys.ToArray(),
@@ -35,6 +35,12 @@ internal sealed class ActiveProtection
     {
         if (_armed.Count > 0) _message = "主动保护已关闭，原有撤销记录保留。";
         _armed.Clear();
+    }
+
+    public void Forget(Guid id)
+    {
+        if (!_armed.Remove(id)) throw new InvalidOperationException("这条规则当前没有保护授权。");
+        _message = "已停止本条保护并清除其授权，撤销记录保留。";
     }
 
     private void Refresh()
@@ -61,12 +67,17 @@ internal sealed class ActiveProtection
         return _store;
     }
 
-    public void Enable(ObservationSession session, Guid id, DateTime now, bool once)
+    private void CheckWriter(ObservationSession session)
     {
         Refresh();
         Writer();
         if (_pending.Any(entry => entry.Version != session.Version))
             throw new InvalidOperationException("请先撤销或确认保留其他版本的修复。");
+    }
+
+    public void Enable(ObservationSession session, Guid id, DateTime now, bool once)
+    {
+        CheckWriter(session);
         var (rule, plan) = session.Plan(id, now);
         if (!once && rule.Mode == RuleMode.Manual)
             throw new InvalidOperationException("手动规则只能修复一次。");
@@ -75,6 +86,25 @@ internal sealed class ActiveProtection
 
         // Revalidate the immutable archive before accepting a new grant.
         _archive.Load(session.Version);
+        if (!once && _armed.ContainsKey(id)) return;
+        Apply(session, rule, plan, now, once);
+    }
+
+    public void Restore(ObservationSession session, Guid[] ids, DateTime now)
+    {
+        CheckWriter(session);
+        // Check every ID before the first write. Activate has already verified
+        // the archive and rebuilt the scheduler using this machine's OS.
+        var plans = ids.Select(id => session.Plan(id, now)).ToArray();
+        if (plans.Any(p => p.Rule.Mode is not (RuleMode.Monitor or RuleMode.Schedule)))
+            throw new InvalidOperationException("手动规则不能恢复长期保护。");
+        foreach (var (rule, plan) in plans)
+            Apply(session, rule, plan, now, once: false);
+        _message = $"已重新核对并恢复 {plans.Length} 条保护。";
+    }
+
+    private void Apply(ObservationSession session, RuleBase rule, ProtectionPlan plan, DateTime now, bool once)
+    {
         if (once || rule.Mode == RuleMode.Monitor)
         {
             var outcome = Repair(session.Version, rule, plan, now);
@@ -83,7 +113,7 @@ internal sealed class ActiveProtection
         }
         if (!once)
         {
-            _armed.TryAdd(id, new());
+            _armed.TryAdd(rule.Id, new());
             _message = rule.Mode == RuleMode.Schedule
                 ? "已启用定时保护，将在下次到期时检查并修复。"
                 : "已启用实时保护，首次检查已完成。";

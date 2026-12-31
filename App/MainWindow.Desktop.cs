@@ -95,7 +95,7 @@ public partial class MainWindow
     }
 
     private bool ConfirmDisarm() => !(_worker?.Protection?.Armed.Length > 0) ||
-        Confirm("此操作将取消所有主动修复授权。恢复观察后，需重新授权才能写入。是否继续？");
+        Confirm("这会停止全部主动保护并清除已记住的授权。恢复观察后，需重新授权才能写入。是否继续？");
 
     private void ShowPause()
     {

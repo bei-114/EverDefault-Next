@@ -111,7 +111,7 @@ internal static class WorkerProbe
             new ProbeEnvironment(token), limit.Token).GetAwaiter().GetResult();
     }
 
-    public static (WorkerStatus Observed, ReviewReport Report) Verify()
+    public static (WorkerStatus Observed, ReviewReport Report) Verify(bool requireRemembered = false)
     {
         var root = Directory.CreateTempSubdirectory("ed-next-");
         var token = Guid.NewGuid();
@@ -239,6 +239,50 @@ internal static class WorkerProbe
                 {
                     if (!reader.HasExited) { reader.Kill(); reader.WaitForExit(); }
                 }
+            }
+
+            if (requireRemembered || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true")
+            {
+                var id = report.Rows[0].Id;
+                using (var first = Start())
+                {
+                    try
+                    {
+                        var grant = RuleLaunch.Execute(null, version, WorkerAction.ProtectRemembered, id,
+                            () => WaitFor(first, s => s.Version == null), Send);
+                        if (grant.Protection?.Remembered.Single() != id || File.ReadAllText(theme) != "dark")
+                            throw new InvalidOperationException("Opt-in failed.");
+                    }
+                    finally
+                    {
+                        if (!first.HasExited) first.Kill();
+                        first.WaitForExit();
+                    }
+                }
+                File.WriteAllText(theme, "light");
+                bool ShouldStart() => DesktopSession.NeedsLoginWorkerAsync(true, true,
+                    () => WorkerHost.SendAsync(Pipe(token), new(WorkerAction.Status)),
+                    () => Task.FromResult(DesktopSession.CanResume(engine, true, false, RememberedGrants.CanResume)),
+                    () => true).GetAwaiter().GetResult();
+                if (!ShouldStart()) throw new InvalidOperationException("Login did not request a worker.");
+                using var next = Start();
+                try
+                {
+                    var restored = WaitFor(next, s => s.Version == version);
+                    if (restored.Protection?.Armed.Single() != id || restored.Protection.Remembered.Single() != id ||
+                        File.ReadAllText(theme) != "dark" || ShouldStart())
+                        throw new InvalidOperationException("Cold startup did not restore exactly one grant.");
+                    var forgotten = Call(WorkerAction.ForgetRule, restored.Revision, version, id);
+                    if (forgotten.Protection is not { Remembered.Length: 0, Armed.Length: 0 } ||
+                        RememberedGrants.CanResume(engine)) throw new InvalidOperationException("Forget failed.");
+                    var undone = Call(WorkerAction.Undo, forgotten.Revision, version);
+                    if (File.ReadAllText(theme) != "light") throw new InvalidOperationException("Undo failed.");
+                    Call(WorkerAction.Stop, undone.Revision);
+                    if (!next.WaitForExit(8000) || next.ExitCode != 0 || ShouldStart())
+                        throw new InvalidOperationException("Unexpected login after stop.");
+                }
+                finally { if (!next.HasExited) { next.Kill(); next.WaitForExit(); } }
+                Console.WriteLine("Remembered grant cold process restart, login decision, repair, forget and undo passed.");
             }
 
             var output = Path.Combine(root.FullName, "export");

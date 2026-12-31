@@ -21,7 +21,7 @@ public partial class MainWindow
         SideMode.Text = count > 0 ? $"保护中 · {count} 条" :
             state?.Version == null ? "离线预览" : state.Paused ? "已暂停" : "只读观察";
         ProtectionCount.Text = protection == null ? "未连接" :
-            $"已授权 {count} 条    ·    可撤销 {protection.Pending} 项";
+            $"保护中 {count} 条    ·    已记住 {protection.Remembered.Length} 条    ·    可撤销 {protection.Pending} 项";
         ProtectionInfo.Text = protection switch
         {
             null => "启动并启用版本后，可逐条授权修复当前用户的普通应用偏好。",
@@ -31,7 +31,7 @@ public partial class MainWindow
             _ => "只支持明确的应用偏好。修改前保留原值，撤销时跳过后续已被改动的目标。"
         };
         ManageProtection.IsEnabled = state is { Version: not null };
-        Disarm.IsEnabled = count > 0;
+        Disarm.IsEnabled = count > 0 || protection?.Remembered.Length > 0;
         Undo.IsEnabled = Keep.IsEnabled = protection is { Pending: > 0, Available: true };
         ShowProtectionDetail(Rules.SelectedItem as RulePreview);
     }
@@ -61,6 +61,8 @@ public partial class MainWindow
     private void ShowProtectionDetail(RulePreview? row)
     {
         ProtectionDetail.Visibility = Visibility.Collapsed;
+        RememberRule.Visibility = ForgetRule.Visibility = LoginSettings.Visibility = Visibility.Collapsed;
+        RememberRule.IsEnabled = ForgetRule.IsEnabled = false;
         if (row == null || SourceRule(row.Id) is not { } rule) return;
         RuleStatus.Text = RuleLabel(row);
         var recent = Live ? _worker!.Recent.FirstOrDefault(entry => entry.RuleId == rule.Id) : null;
@@ -83,11 +85,12 @@ public partial class MainWindow
         ProtectionDetail.Visibility = Visibility.Visible;
         DefaultApps.Visibility = rule is DefaultAppRule ? Visibility.Visible : Visibility.Collapsed;
         bool restore = rule is CustomRegistryRule { Action: RuleAction.Restore, OnMismatch: RuleAction.Restore };
-        ProtectRule.Visibility = restore && rule.Mode != RuleMode.Manual ? Visibility.Visible : Visibility.Collapsed;
+        bool continuous = restore && rule.Mode is RuleMode.Monitor or RuleMode.Schedule;
         RepairRule.Visibility = restore ? Visibility.Visible : Visibility.Collapsed;
         var state = _worker?.Protection;
         var armed = Live && state?.Armed.Contains(rule.Id) == true;
-        ProtectRule.Content = armed ? "保护中" : "启用保护";
+        var remembered = Live && state?.Remembered.Contains(rule.Id) == true;
+        ProtectRule.Visibility = continuous && !armed ? Visibility.Visible : Visibility.Collapsed;
         var reason = rule switch
         {
             DefaultAppRule => Live ? "改完后点击上方「立即检查」。" : "点击上方「启用观察」即可开始。",
@@ -103,11 +106,29 @@ public partial class MainWindow
                 !_report!.Data.Baselines.Any(b => b.RuleId == rule.Id) => "请先采集当前偏好作为基线。",
             _ => Offer(rule).Rejection
         };
-        RuleProtectionInfo.Text = reason ?? (armed ? "已授权自动还原。暂停、换版本或重启后台会结束授权。" :
-            rule.Mode == RuleMode.Manual ? "确认目标后修复一次。" :
-            Live ? "还未授权写入。确认下方操作后才能自动还原。" :
-            "确认目标后自动连接后台，启用这条规则的保护。");
-        ProtectRule.IsEnabled = reason == null && rule.Mode != RuleMode.Manual && !armed;
+        bool oldWorker = state is { Available: true, SupportsRemembering: false };
+        RuleProtectionInfo.Text = reason ?? (rule.Mode switch
+        {
+            RuleMode.Manual => "确认目标后修复一次。",
+            _ when oldWorker => (armed ? "当前仅本次授权有效。" : "") + RuleLaunch.UpgradeNotice,
+            _ when remembered && armed => "已记住授权。普通用户后台重启时会重新核对并恢复保护。重启电脑后自动恢复还需开启登录启动。",
+            _ when armed => "仅本次后台运行期间有效。记住授权后可在后台重启时恢复。",
+            _ when Live => "还未授权写入。确认下方操作后才能自动还原。",
+            _ => "确认目标后自动连接后台，启用这条规则的保护。"
+        });
+        if (continuous && (armed || remembered) && state is { SupportsRemembering: true })
+        {
+            ForgetRule.Content = remembered ? "停止并忘记" : "停止保护";
+            ForgetRule.Visibility = Visibility.Visible;
+            ForgetRule.IsEnabled = true;
+            if (remembered) LoginSettings.Visibility = Visibility.Visible;
+            else if (reason == null)
+            {
+                RememberRule.Visibility = Visibility.Visible;
+                RememberRule.IsEnabled = true;
+            }
+        }
+        ProtectRule.IsEnabled = reason == null && continuous && !armed;
         RepairRule.IsEnabled = reason == null;
     }
 
@@ -121,14 +142,14 @@ public partial class MainWindow
         : "移除该命名值（原记录明确为不存在）";
 
     private async void OnProtectRule(object sender, RoutedEventArgs args) =>
-        await RequestProtection(sender == RepairRule);
+        await RequestProtection(sender == RepairRule, sender == RememberRule);
 
-    private async Task RequestProtection(bool once)
+    private async Task RequestProtection(bool once, bool upgrading = false)
     {
         if (_busy || Rules.SelectedItem is not RulePreview selected || _editionVersion is not string version ||
             SourceRule(selected.Id) is not CustomRegistryRule rule) return;
         var state = _worker;
-        if (!(once ? RepairRule : ProtectRule).IsEnabled)
+        if (!(once ? RepairRule : upgrading ? RememberRule : ProtectRule).IsEnabled)
         {
             Status.Text = "未授权修复。请查看当前规则的提示。";
             return;
@@ -136,13 +157,46 @@ public partial class MainWindow
         var plan = Offer(rule);
         if (plan.Rejection != null || plan.Values.Count == 0) return;
 
-        var title = once ? "确认修复一次" : "确认启用主动保护";
-        var timing = once ? "现在检查并修复一次。" : rule.Mode == RuleMode.Monitor
+        var title = once ? "确认修复一次" : upgrading ? "确认记住授权" : "确认启用主动保护";
+        var timing = upgrading ? "这条规则已在保护中。记住授权不会额外执行一次修复。" :
+            once ? "现在检查并修复一次。" : rule.Mode == RuleMode.Monitor
             ? "现在修复，并在检测到变化时自动修复。" : $"按 {Math.Max(rule.IntervalSeconds, 5)} 秒周期检查并修复。";
         var details = plan.Values.Select(v => $"HKCU\\{v.Target.SubKey}  ·  {v.Target.Name}\n{Describe(v.Desired)}");
-        if (!ReviewChanges(title, StartNotice(state) + timing + "仅在信任来源并确认下列目标与内容后继续。" +
-                "原值会明文保存在本机，多个值可能只完成部分修复。", details)) return;
-        await LaunchRuleAsync(state, version, once ? WorkerAction.RepairOnce : WorkerAction.Protect, rule.Id);
+        bool offerRemember = !once && (state == null || state.Protection is { SupportsRemembering: true });
+        if (upgrading && !offerRemember) return;
+        var notice = !once && !offerRemember ? "\n" + RuleLaunch.UpgradeNotice : "";
+        var dialog = BuildReviewDialog(title, StartNotice(state) + timing + "请核对下列目标与内容。" +
+            "原值会明文保存在本机，多个值可能只完成部分修复。" + notice, details, offerRemember, upgrading);
+        dialog.Owner = this;
+        if (dialog.ShowDialog() != true) return;
+        bool remember = !once && dialog.FindName("RememberAuthorization") is CheckBox { IsChecked: true };
+        if (upgrading && !remember) return;
+        var action = once ? WorkerAction.RepairOnce : remember ? WorkerAction.ProtectRemembered : WorkerAction.Protect;
+        await LaunchRuleAsync(state, version, action, rule.Id);
+    }
+
+    private async void OnForgetRule(object sender, RoutedEventArgs args)
+    {
+        if (_busy || !Live || !ForgetRule.IsEnabled || SelectedRule is not { } rule ||
+            _worker is not { Version: { } version, Protection: { SupportsRemembering: true } protection } state) return;
+        var forget = protection.Remembered.Contains(rule.Id);
+        if (!forget && !protection.Armed.Contains(rule.Id)) return;
+        var question = forget ? $"停止保护“{rule.Name}”并忘记授权？" : $"停止保护“{rule.Name}”？";
+        if (!Confirm(question + "\n\n将继续观察，保留当前值和撤销记录。其他规则不受影响。")) return;
+        await SendProtection(new(WorkerAction.ForgetRule, state.Revision, version, RuleId: rule.Id));
+    }
+
+    private void OpenLoginSettings(object sender, RoutedEventArgs args)
+    {
+        SettingsTab.IsChecked = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (SettingsTab.IsChecked == true && SettingsPage.FindName("Login") is CheckBox login)
+            {
+                login.BringIntoView();
+                login.Focus();
+            }
+        });
     }
 
     private async void ResolveRepairs(object sender, RoutedEventArgs args)
@@ -150,6 +204,8 @@ public partial class MainWindow
         if (_busy || _worker is not { Protection: { } protection } state) return;
         if (sender == Disarm)
         {
+            if (protection.Remembered.Length > 0 &&
+                !Confirm($"关闭全部保护并忘记已保存的 {protection.Remembered.Length} 条授权？当前值和撤销记录会保留。")) return;
             await SendProtection(new(WorkerAction.Disarm, state.Revision));
             return;
         }
@@ -159,6 +215,7 @@ public partial class MainWindow
         var explanation = undo
             ? "关闭全部保护，尝试恢复本批次首次写入前的值。其后被其他程序改动的目标将跳过并保留撤销记录。"
             : "关闭全部保护，保留当前值并清除下列撤销记录。清除后不能再通过 Next 撤销。";
+        if (protection.Remembered.Length > 0) explanation += "已记住的授权也会全部清除。";
         try
         {
             var entries = await Task.Run(() => new RepairJournal(WindowsEnvironment.Root).Pending());
@@ -186,31 +243,80 @@ public partial class MainWindow
 
     private bool ReviewChanges(string title, string explanation, IEnumerable<string> details)
     {
+        var dialog = BuildReviewDialog(title, explanation, details);
+        dialog.Owner = this;
+        return dialog.ShowDialog() == true;
+    }
+
+    internal Window BuildReviewDialog(string title, string explanation, IEnumerable<string> details,
+        bool offerRemember = false, bool upgrading = false)
+    {
         var dialog = new Window
         {
-            Title = title, Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = 620, Height = 460, MinWidth = 440, MinHeight = 340, ShowInTaskbar = false,
+            Title = title, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 620, Height = offerRemember ? 480 : 460, MaxHeight = SystemParameters.WorkArea.Height,
+            MinWidth = 440, MinHeight = 340, ShowInTaskbar = false,
             Background = Background, Foreground = Foreground, FontFamily = FontFamily, FontSize = 14
         };
-        var panel = new DockPanel { Margin = new Thickness(20) };
-        dialog.Content = panel;
-        var note = new TextBlock { Text = explanation, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,16) };
-        DockPanel.SetDock(note, Dock.Top);
-        panel.Children.Add(note);
+        NameScope.SetNameScope(dialog, new NameScope());
+        var panel = new DockPanel();
+        dialog.Content = new Border { Padding = new Thickness(20), Background = Background, Child = panel };
         var actions = new StackPanel { Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0,16,0,0) };
         var cancel = new Button { Content = "取消", IsCancel = true, IsDefault = true, Style = (Style)FindResource("ActionButton") };
         var apply = new Button { Content = title, Style = (Style)FindResource("Primary"), Margin = new Thickness(10,0,0,0) };
+        dialog.RegisterName("ConfirmReview", apply);
         apply.Click += (_, _) => dialog.DialogResult = true;
         actions.Children.Add(cancel);
         actions.Children.Add(apply);
         DockPanel.SetDock(actions, Dock.Bottom);
         panel.Children.Add(actions);
-        panel.Children.Add(new TextBox { Text = string.Join("\n\n", details), IsReadOnly = true,
+        var content = new Grid();
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.RowDefinitions.Add(new RowDefinition { MinHeight = 112 });
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        panel.Children.Add(new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        content.Children.Add(new TextBlock { Text = explanation, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,16) });
+        var targets = new TextBox { Text = string.Join("\n\n", details), IsReadOnly = true,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap,
-            Padding = new Thickness(12), Foreground = Foreground, Background = Background });
+            Padding = new Thickness(12), Foreground = Foreground, Background = Background, MaxHeight = offerRemember ? 168 : 260 };
+        Grid.SetRow(targets, 1);
+        content.Children.Add(targets);
+        if (offerRemember)
+        {
+            // Each review starts from a blank choice. Saving the grant for an
+            // already-running rule also requires an explicit opt-in.
+            var remember = new CheckBox
+            {
+                Content = "记住这条规则的授权", IsChecked = false, FontWeight = FontWeights.SemiBold,
+                Foreground = Foreground, VerticalContentAlignment = VerticalAlignment.Center
+            };
+            dialog.RegisterName("RememberAuthorization", remember);
+            apply.IsEnabled = !upgrading;
+            remember.Checked += (_, _) =>
+            {
+                apply.IsEnabled = true;
+                apply.Content = upgrading ? title : "确认保护并记住";
+            };
+            remember.Unchecked += (_, _) =>
+            {
+                apply.IsEnabled = !upgrading;
+                apply.Content = title;
+            };
+            var choice = new StackPanel { Margin = new Thickness(0,14,0,0) };
+            choice.Children.Add(remember);
+            choice.Children.Add(new TextBlock
+            {
+                Style = (Style)FindResource("Hint"), Margin = new Thickness(18,5,0,0), FontSize = 13,
+                Text = "默认仅本次后台运行有效。勾选后，本机当前用户再次启动后台时，会核对规则版本并恢复保护。暂停、切换版本或手动停止后台会清除授权。\n" +
+                    "要在重启电脑后自动恢复，请在「设置」开启「登录 Windows 时打开桌面端」。"
+            });
+            Grid.SetRow(choice, 2);
+            content.Children.Add(choice);
+        }
         dialog.Resources.MergedDictionaries.Add(Resources.MergedDictionaries[0]);
-        return dialog.ShowDialog() == true;
+        return dialog;
     }
 
     private void OpenDefaults(object sender, RoutedEventArgs args)

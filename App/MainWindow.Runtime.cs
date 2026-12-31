@@ -194,8 +194,12 @@ public partial class MainWindow
             !ConfirmDisarm()) return;
         if (action == WorkerAction.Activate &&
             !Confirm($"启用 {label}？\n\n后台将只读检查当前用户及本机的匹配目标，并保存检查进度与最近记录。不会修改系统设置。")) return;
+        bool remembered = current.Protection?.Remembered.Length > 0;
+        if (action == WorkerAction.Stop && remembered &&
+            !Confirm("停止后台并清除全部已记住的授权？下次登录时将不再自动恢复保护。")) return;
         if (action == WorkerAction.ReturnToLegacy &&
-            !Confirm("停止 Next 观察并保留归档？完成后可重新启动 2.x。不会自动启动或改写原版。")) return;
+            !Confirm("停止 Next 观察并保留归档？" + (remembered ? "这会清除已记住的授权。" : "") +
+                "完成后可重新启动 2.x。不会自动启动或改写原版。")) return;
 
         var request = new WorkerRequest(action, current.Revision, version);
         await RunCommand(request);
@@ -215,7 +219,10 @@ public partial class MainWindow
 
     private async void LaunchWorker(object sender, RoutedEventArgs args)
     {
-        if (!Confirm("启动当前用户的独立后台进程？\n\n关闭窗口后仍会运行。如有上次意外中断的观察版本，将尝试恢复。可在此页停止。")) return;
+        if (_busy || _worker != null || _child != null) return;
+        var epoch = ++_epoch;
+        if (!Confirm("启动当前用户的独立后台进程？\n\n将恢复上次观察并核对已记住的授权。符合条件的实时保护可能立即修复。关闭窗口后仍会运行，主动停止后台会清除授权。")) return;
+        if (_closed || _busy || _epoch != epoch || _worker != null || _child != null) return;
         _attempts = 0;
         await StartBackgroundAsync();
     }
@@ -259,7 +266,7 @@ public partial class MainWindow
         {
             TrackChild(result.child);
             Display(result.state);
-            Status.Text = "后台已连接。";
+            Status.Text = result.state.Notice ?? "后台已连接。";
         });
     }
 
@@ -287,9 +294,12 @@ public partial class MainWindow
         }, result =>
         {
             Display(result);
-            Status.Text = action == WorkerAction.Check
-                ? "观察已启用，检查已排队。结果会在规则详情中更新。"
-                : result.Protection?.Message ?? "后台已确认。";
+            Status.Text = action switch
+            {
+                WorkerAction.Check => "观察已启用，检查已排队。结果会在规则详情中更新。",
+                WorkerAction.ProtectRemembered => "已记住这条授权。要在登录后自动恢复，请点击「查看登录启动设置」。",
+                _ => result.Protection?.Message ?? "后台已确认。"
+            };
         });
         if (started != null)
         {

@@ -53,7 +53,7 @@
                     <StackPanel>
                         <TextBlock Style="{StaticResource SectionHeader}" Text="登录启动" Margin="0,0,0,12" />
                         <CheckBox x:Name="Login" Content="登录 Windows 时打开桌面端" IsEnabled="False" />
-                        <TextBlock Style="{StaticResource Explanation}" Text="仅在当前用户的启动文件夹创建可见快捷方式，不会启动监控进程或授权还原。" />
+                        <TextBlock Style="{StaticResource Explanation}" Text="在当前用户的启动文件夹创建可见快捷方式。要在重启电脑后恢复保护，还需在启用每条规则时勾选「记住授权」。没有已记住的规则时只打开桌面端。" />
                         <CheckBox x:Name="HideLogin" Margin="23,12,0,0" Content="登录时仅显示托盘图标"
                                   IsEnabled="{Binding IsChecked, ElementName=Login}" />
                         <TextBlock Style="{StaticResource Explanation}" Margin="46,4,0,0"
