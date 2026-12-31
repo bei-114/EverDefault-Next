@@ -85,6 +85,13 @@ internal static class Program
         }
 
         Render("home");
+        window.ShowReport(Preview.Analyze(RuleBook.New()));
+        Check(Control<Border>("EmptyLibrary").Visibility == Visibility.Visible &&
+            Control<Grid>("RulePanels").Visibility == Visibility.Collapsed &&
+            Control<Button>("UseLibrary").Visibility == Visibility.Collapsed, "empty workspace offers a first action");
+        Render("empty", 900, 560);
+        Control<Button>("Dismiss").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        FirstEditorChecks.Run(window, () => Render("custom", 1100, 800));
         var temporary = Directory.CreateTempSubdirectory("edn-preferences-");
         try
         {
@@ -335,7 +342,8 @@ internal static class Program
         Check(Control<Button>("ProtectRule").Visibility == Visibility.Collapsed &&
             Control<Button>("DefaultApps").Visibility == Visibility.Visible &&
             Control<TextBlock>("RuleReason").Text.Contains("仅观察"), "associations never offer automatic repair");
-        var mailStatus = observed with { Rules = 1, Checks = observed.Checks + 1, UnresolvedRules = null,
+        var mailStatus = observed with { Rules = 1, Monitored = 1, Scheduled = 0, Manual = 0,
+            Checks = observed.Checks + 1, UnresolvedRules = null,
             Protection = observed.Protection! with { Armed = [], Pending = 0 },
             Recent = [new(DateTime.UtcNow, appRule.Id, appRule.Name, true, false, "仅观察。当前选择已失效。")] };
         window.ShowRuntime(mailStatus with { Revision = Guid.NewGuid() }, [observed.Version!]);

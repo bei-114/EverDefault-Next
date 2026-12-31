@@ -86,6 +86,7 @@ public partial class MainWindow
         else _connection.Received(stopped);
         var previous = _worker;
         _worker = state;
+        if (state?.Version is { } running) _editOrigins.Remove(running);
         SyncVersion(previous, state);
         if (_report != null && _editionVersion == null && previous?.Version != state?.Version) UpdateRuleContext();
         WorkerBadge.Text = state?.SplitDefaults == true ? "与 2.x 分工" : state?.Mode ?? "未连接";

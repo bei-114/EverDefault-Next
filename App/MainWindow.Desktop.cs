@@ -21,7 +21,7 @@ public partial class MainWindow
             ? "Next 只保存默认应用供手动核对，分工期间不会检查或提醒。"
             : "记住当前打开文件或链接的应用。关联变了会提醒你，可前往 Windows 设置改回。";
         EmptyHint.Text = preferences.SplitDefaults ? DefaultHint.Text :
-            "选一个文件类型，记住现在用来打开它的应用。以后关联变了，Next 会提醒你。";
+            "记住打开文件的应用。关联变了，Next 会提醒你。";
         if (_dark != preferences.DarkMode) SetTheme(preferences.DarkMode);
         if (!preferences.Notifications && !preferences.CloseToTray && !preferences.HideOnLogin)
         {

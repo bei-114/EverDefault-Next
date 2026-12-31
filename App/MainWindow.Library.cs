@@ -71,7 +71,10 @@ public partial class MainWindow
             : _editionVersion == null ? "正在预览。不会改变正在运行的规则。" :
               _worker?.Version != null ? "这是尚未应用的更改。点「应用更改」替换正在运行的规则。" :
               "保存后点「开始观察」，Next 会自动连接后台。";
-        if (SkipsDefaultApps && rule is DefaultAppRule)
+        if (!rule.Enabled)
+            RuleModeHint.Text = StartWhenEnabled(rule) ? $"点「{ToggleRule.Content}」即可重新检查这条规则。" :
+                Live ? "启用后将更新正在运行的规则。" : "已停用。启用后可继续配置。";
+        else if (SkipsDefaultApps && rule is DefaultAppRule)
             RuleModeHint.Text = "分工时默认应用仅供手动核对，Next 不执行此规则。";
         else if (Live && _worker!.RulePauses?.TryGetValue(rule.Id, out var end) == true)
             RuleModeHint.Text = $"已暂停，将于 {end.ToLocalTime():MM-dd HH:mm:ss} 恢复观察。";
@@ -409,7 +412,7 @@ public partial class MainWindow
             var coverage = new DefaultRuleCoverage(data.Rules);
             foreach (var app in rules.OfType<DefaultAppRule>())
                 foreach (var target in app.Extensions.Concat(app.Protocols))
-                    if (coverage.Check(target, "") != DefaultCoverage.Available)
+                    if (coverage.Contains(target))
                         throw new InvalidDataException($"已有规则涉及 {target}，请重新选择要添加的默认应用。");
         }
         return RuleBook.Merge(data, RuleBook.New() with { Rules = rules });

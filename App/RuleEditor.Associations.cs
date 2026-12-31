@@ -10,10 +10,10 @@ public partial class RuleEditor
     private async void OnFillCurrent(object sender, RoutedEventArgs e)
     {
         if (!FillCurrent.IsEnabled) return;
-        await FillCurrentAsync(DefaultCatalog.ReadCurrent);
+        await FillCurrentAsync(() => Task.Run(DefaultCatalog.ReadCurrent));
     }
 
-    internal async Task FillCurrentAsync(Func<DefaultScan> read)
+    internal async Task FillCurrentAsync(Func<Task<DefaultScan>> read)
     {
         var before = (_draft.Extensions, _draft.Protocols, _draft.ProgId, _draft.ProtocolProgId, _draft.Mappings);
         FillCurrent.IsEnabled = false;
@@ -30,7 +30,7 @@ public partial class RuleEditor
             if (!file && !link) throw new InvalidDataException("应用标识已有内容。需要重新读取时请先清空相应输入框。");
 
             Feedback.Text = "正在核对 Windows 当前的默认应用…";
-            var current = await Task.Run(read);
+            var current = await read();
             if (AppTab.IsChecked != true || before !=
                 (_draft.Extensions, _draft.Protocols, _draft.ProgId, _draft.ProtocolProgId, _draft.Mappings))
             {
@@ -39,9 +39,9 @@ public partial class RuleEditor
             }
             // Resolve both columns before changing either. Never guess a common
             // handler from only one of several extensions.
+            var byTarget = current.Items.ToDictionary(i => i.Target, StringComparer.OrdinalIgnoreCase);
             string Resolve(IReadOnlyList<string> targets)
             {
-                var byTarget = current.Items.ToDictionary(i => i.Target, StringComparer.OrdinalIgnoreCase);
                 string? common = null;
                 foreach (var target in targets)
                 {

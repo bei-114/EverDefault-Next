@@ -55,7 +55,7 @@ public sealed class AssociationReview
     public int PolicyCount { get; }
     public string? PolicyError { get; }
 
-    public AssociationReview(ReviewReport report)
+    public AssociationReview(ReviewReport report, Guid? selectedRule = null)
     {
         var goals = new Dictionary<string, AssociationGoal>(StringComparer.OrdinalIgnoreCase);
         if (report.Rows.Count != report.Data.Rules.Count)
@@ -65,6 +65,8 @@ public sealed class AssociationReview
             if (report.Data.Rules[i] is not DefaultAppRule rule) continue;
             var row = report.Rows[i];
             if (rule.Id != row.Id) throw new InvalidDataException("规则与检查结果不一致，请重新打开规则库。");
+            // Restrict the read only after evaluating conflicts in the full report.
+            if (selectedRule.HasValue && rule.Id != selectedRule.Value) continue;
             if (row.State != ReviewState.Ready || !rule.Enabled)
             {
                 ExcludedRules++;
@@ -102,6 +104,8 @@ public sealed class AssociationReview
             .ThenBy(g => g.Target, StringComparer.OrdinalIgnoreCase).ToArray());
         PolicyCount = Goals.Count(g => g.Restore);
         if (PolicyCount == 0) PolicyError ??= "没有可导出的还原规则。仅观察的规则不会被转换为管理策略。";
+        if (selectedRule.HasValue)
+            PolicyError = "只核对所选规则。需要导出管理策略时，请返回「我的规则」选择「核对全部关联」。";
     }
 
     public AssociationResult[] Scan(CancellationToken cancellation = default)

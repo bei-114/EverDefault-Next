@@ -16,10 +16,13 @@
 
 **与 2.x 分工** 只划分检查范围。Next 不会调用 2.x 去执行还原。双后台测试程序独立于产品，测试里的 2.x 进程和临时数据不会打包到 Next。
 
+通过「仅保存」或采集基线而生成草稿时，桌面端在本次会话中记录其来源。对当前列表的连续修改使用 `ApplyEdits`。恢复独立的旧归档时，界面会提示可能结束临时暂停。定时规则的编号、模式和间隔都没变时，应用更改会保留到期时间。最后一条停用时如果无法写入停止状态，后台解除保护、明确报告失败，原观察可能继续。
+
 ## 改哪里，测什么
 
 | 要改的行为 | 首先打开 | 对应验证 |
 | --- | --- | --- |
+| 首次配置与关联选择 | `App/DefaultPicker.xaml.cs`、`Core/DefaultRuleCoverage.cs`、`App/RuleEditor.Associations.cs` | `Smoke/FirstEditorChecks.cs`、`Smoke/PickerChecks.cs`、`Tests/DefaultRuleCoverageTests.cs` |
 | 当前规则、草稿与停用 | `App/RuleWorkspace.cs`、`App/MainWindow.Library.cs`、`Runtime/WorkerEngine.cs` | `Smoke/Program.cs`、`Smoke/WorkerProbe.cs`、`Tests/WorkerEngineTests.cs` |
 | 设置页保存、分工预检 | `App/SettingsView.xaml.cs`、`App/NextPreferences.cs` | `Smoke/SettingsSaveChecks.cs`、`Smoke/PreferenceIntegrityChecks.cs` |
 | 登录时恢复或说明阻止原因 | `App/DesktopSession.cs`、`App/MainWindow.Updates.cs`、`Runtime/RememberedGrants.cs` | `Smoke/DesktopProbe.cs`、`Tests/RememberedGrantsTests.cs` |
@@ -58,7 +61,7 @@ dotnet test Tests/Next.Tests.csproj -c Release --no-build --filter "FullyQualifi
 dotnet run --project Smoke/Next.Smoke.csproj -c Release --no-build -- artifacts/render Tests/sample-rules.json
 ```
 
-普通构建无需 2.x 源码。`.github/workflows/ci.yml` 的 `preview` 作业跑完整回归、安装和卸载。`coexist` 使用另一台全新的托管 Windows 虚拟机。升级 2.x 时先固定新的上游提交，核对服务版本和只读 IPC 字段，再检查三组[双后台联跑](parity.md#双后台联跑)的输出。
+普通构建无需 2.x 源码。托管 Windows 上的 `first-use` 作业在空配置下运行两边的桌面流程，自动保留 7 天对照图，详见[首次使用演练](first-use.md)。`.github/workflows/ci.yml` 的 `preview` 作业跑完整回归、安装和卸载。`coexist` 使用另一台全新的托管 Windows 虚拟机。升级 2.x 时先固定新的上游提交，核对服务版本和只读 IPC 字段，再检查三组[双后台联跑](parity.md#双后台联跑)的输出。
 
 `Smoke/CoexistenceProbe.cs` 编排场景，`Smoke/LegacyWorker.cs` 管理原版进程与只读请求，`Smoke/RestoreFixture.cs` 逐个核对临时值和日志。`integration/LegacySandbox` 只用于 CI，复用 2.x 宿主和普通偏好处理器，不编译原版默认关联模块。它不属于产品解决方案，也不会进入安装包。
 

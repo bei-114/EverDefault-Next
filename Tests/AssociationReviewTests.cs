@@ -21,6 +21,19 @@ public sealed class AssociationReviewTests
         Preview.Analyze(RuleBook.New() with { SourceName = @"C:\private-source\backup", Rules = rules },
             system: OsFamily.Win10);
 
+    [Fact]
+    public void SingleRuleReviewOnlyChecksSelectedFormatsAndNeverExportsAPartialPolicy()
+    {
+        var rule = Rule(".jpeg .jpg", "Demo.Photo");
+        var report = Report(rule, Rule(".pdf"));
+        var selected = new AssociationReview(report, rule.Id);
+        Assert.Equal([".jpeg", ".jpg"], selected.Goals.Select(g => g.Target));
+        Assert.Throws<InvalidOperationException>(() => selected.PolicyXml());
+        Assert.Equal(3, new AssociationReview(report).PolicyCount);
+        Assert.Empty(new AssociationReview(report, Guid.NewGuid()).Goals);
+        Assert.Empty(new AssociationReview(Report(rule, Rule(".jpg", "Other.Handler")), rule.Id).Goals);
+    }
+
     private static XElement Policy(AssociationReview review)
     {
         using var bytes = new MemoryStream(review.PolicyXml());

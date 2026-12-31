@@ -90,6 +90,14 @@ internal static class PickerChecks
         if (picker.SelectedRules is not [{ } rule] || !rule.Extensions.SequenceEqual([".jpg"]) ||
             !rule.Protocols.SequenceEqual(["https"]) || !picker.ObserveAfterSave)
             throw new InvalidOperationException("A partially covered group must save only the new formats.");
+        var merged = MainWindow.MergeNewRules(RuleBook.New() with { Rules = existing }, picker.SelectedRules);
+        if (merged.Rules.Count != 3) throw new InvalidOperationException("New targets missing from merged list.");
+        try
+        {
+            MainWindow.MergeNewRules(merged, picker.SelectedRules);
+            throw new InvalidOperationException("Stale picker was allowed to duplicate an existing target.");
+        }
+        catch (System.IO.InvalidDataException) { }
         Console.WriteLine("Default picker skipped duplicate, conflicting and disabled targets before saving.");
     }
 }

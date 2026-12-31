@@ -128,7 +128,11 @@ public partial class MainWindow : Window
         EmptyLibrary.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         RulePanels.Visibility = RuleMetrics.Visibility = LibraryMenu.Visibility =
             empty ? Visibility.Collapsed : Visibility.Visible;
-        if (empty) UseLibrary.Visibility = Visibility.Collapsed;
+        if (empty)
+        {
+            UseLibrary.Visibility = Visibility.Collapsed;
+            Summary.Text = "还没有规则，选择「添加规则」开始。";
+        }
         UpdateRuleContext();
         ResultsTab.IsEnabled = Dismiss.IsEnabled = true;
         ShowRuleList();
@@ -160,7 +164,8 @@ public partial class MainWindow : Window
 
     private void SetRows(ReviewReport report)
     {
-        ReviewDefaults.Visibility = report.Data.Rules.Any(r => r is EverDefault.Core.Model.DefaultAppRule)
+        ReviewDefaults.Visibility = report.Data.Rules.Select((rule, i) => (rule, i))
+            .Any(item => item.rule is EverDefault.Core.Model.DefaultAppRule && report.Rows[item.i].State == ReviewState.Ready)
             ? Visibility.Visible : Visibility.Collapsed;
         AllFilter.Content = report.Rows.Count.ToString();
         UpdateDifferences();

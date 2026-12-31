@@ -190,6 +190,7 @@ internal static class FirstUse
         Fill(Controls<TextBox>(Editor).Single(t => AutomationProperties.GetName(t) == "通用 ProgId"), "Demo.Viewer");
         Click("保存并观察");
         await Until("observing", () => Selected == Name && Badge == "观察中");
+        if (_prompts != 1) throw new InvalidOperationException("Expected one first-save confirmation.");
         Capture("03-running");
         await stop.CancelAsync();
         await dialogs;
@@ -199,6 +200,11 @@ internal static class FirstUse
         using var finish = new CancellationTokenSource();
         var answer = Task.Run(() => Answer(second, finish.Token));
         await Until("reopened on current rules", () => Selected == Name && Badge == "观察中" && Rows.IsVisible);
+        Click("核对这条规则");
+        await Until("selected association review", () =>
+            Find<ContentControl>("FormHost").Content is AssociationPage page && !page.Export.IsEnabled);
+        Click("返回规则");
+        await Until("returned to the same rule", () => Selected == Name && Rows.IsVisible);
         Click("编辑");
         await Until("edit", () => Find<ContentControl>("FormHost").Content is RuleEditor);
         await Task.Yield();
@@ -212,6 +218,9 @@ internal static class FirstUse
         await Until("resume", () => Badge == "观察中" && (string)Find<Button>("PauseItem").Content != "恢复");
         Click("停用");
         await Until("disabled", () => Selected == Renamed && Badge.Contains("停用"));
+        if (Find<Button>("DefaultApps").IsVisible || Find<Button>("ReviewDefaults").IsVisible ||
+            !Find<TextBlock>("RuleModeHint").Text.Contains("启用并观察"))
+            throw new InvalidOperationException("Disabled rule still offered an unavailable action.");
         Capture("04-disabled");
         Click("启用并观察");
         await Until("re-enabled", () => Selected == Renamed && Badge == "观察中");

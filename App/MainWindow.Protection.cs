@@ -48,7 +48,7 @@ public partial class MainWindow
         ShowReport(report);
         _editionVersion = version;
         SyncVersion(null, _worker);
-        Status.Text = "选择一条规则查看可用操作。修复前将显示完整目标清单。";
+        Status.Text = "正在显示后台使用的规则。选择一条查看检查结果。";
         SetItemControls(Rules.SelectedItem as RulePreview);
         ShowProtectionDetail(Rules.SelectedItem as RulePreview);
     }
@@ -87,7 +87,8 @@ public partial class MainWindow
         if (_editionVersion == null) return;
 
         ProtectionDetail.Visibility = Visibility.Visible;
-        DefaultApps.Visibility = rule is DefaultAppRule ? Visibility.Visible : Visibility.Collapsed;
+        DefaultApps.Visibility = rule is DefaultAppRule && row.State == ReviewState.Ready
+            ? Visibility.Visible : Visibility.Collapsed;
         bool restore = rule is CustomRegistryRule { Action: RuleAction.Restore, OnMismatch: RuleAction.Restore };
         bool continuous = restore && rule.Mode is RuleMode.Monitor or RuleMode.Schedule;
         RepairRule.Visibility = restore ? Visibility.Visible : Visibility.Collapsed;
@@ -97,7 +98,8 @@ public partial class MainWindow
         ProtectRule.Visibility = continuous && !armed ? Visibility.Visible : Visibility.Collapsed;
         var reason = rule switch
         {
-            DefaultAppRule => "逐项查看当前生效的应用，打开 Windows 设置改回后，返回这里自动复查。",
+            DefaultAppRule when row.State != ReviewState.Ready => "",
+            DefaultAppRule => "核对这条规则中的文件和链接。修改 Windows 设置后，返回这里自动复查。",
             NameSpaceRule => Live ? "" : "开始观察后，Next 会自动检查入口变化。",
             _ when !restore => "当前只记录变化。要恢复普通偏好，点「编辑」选择还原并确认目标。",
             _ when row.State is ReviewState.Paused or ReviewState.Conflict or ReviewState.Blocked or ReviewState.Disabled
@@ -333,13 +335,19 @@ public partial class MainWindow
     {
         if (_busy || Editing || _report == null) return;
         var snapshot = _report;
+        Guid? selected = null;
+        if (sender == DefaultApps)
+        {
+            if (SelectedRule is not DefaultAppRule rule) return;
+            selected = rule.Id;
+        }
         AssociationReview? review = null;
-        await RunAsync("正在整理关联…", () => new AssociationReview(snapshot), result =>
+        await RunAsync("正在整理关联…", () => new AssociationReview(snapshot, selected), result =>
         {
             review = result;
             Status.Text = result.Goals.Count == 0
                 ? "没有可核对的关联。请检查规则是否已启用、暂停、配置无效或存在冲突。"
-                : $"当前列表有 {result.Goals.Count} 项可核对的关联。";
+                : $"{(selected == null ? "当前列表" : "当前规则")}有 {result.Goals.Count} 项可核对的关联。";
         });
         if (review != null && review.Goals.Count > 0 && !_closed && _report == snapshot)
             await PresentForm(new AssociationPage(review));

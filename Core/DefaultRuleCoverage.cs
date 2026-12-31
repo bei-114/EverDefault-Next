@@ -45,6 +45,8 @@ public sealed class DefaultRuleCoverage
         _claims[target] = new(enabled, id);
     }
 
+    public bool Contains(string target) => _claims.ContainsKey(target);
+
     public DefaultCoverage Check(string target, string progId)
     {
         var key = target.Trim();

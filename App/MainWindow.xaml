@@ -225,7 +225,7 @@
                         </Grid.RowDefinitions>
                         <DockPanel>
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                                <Button x:Name="ReviewDefaults" Content="核对关联" Click="OnReviewDefaults" Visibility="Collapsed"
+                                <Button x:Name="ReviewDefaults" Content="核对全部关联" Click="OnReviewDefaults" Visibility="Collapsed"
                                         ToolTip="逐项核对当前用户的默认应用，或导出供管理员复核的策略 XML" Margin="0,0,8,0" />
                                 <Button x:Name="LibraryMenu" Content="更多  ▾" Click="OnLibraryMenu">
                                     <Button.ContextMenu>
@@ -288,7 +288,7 @@
                                            Foreground="{DynamicResource AccentTextBrush}" HorizontalAlignment="Center" />
                                 <TextBlock Text="从常用的文件类型开始" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                 <TextBlock x:Name="EmptyHint" Style="{StaticResource Hint}" TextAlignment="Center" Margin="0,8,0,20"
-                                           Text="选一个文件类型，记住现在用来打开它的应用。以后关联变了，Next 会提醒你。" />
+                                           Text="记住打开文件的应用。关联变了，Next 会提醒你。" />
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                     <Button Content="选择默认应用" Style="{StaticResource Primary}" Click="OnAdopt" />
                                     <Button Content="从备份导入…" Click="OnOpenFile" Margin="8,0,0,0" />
@@ -381,7 +381,7 @@
                                                     <Button x:Name="ForgetRule" Content="停止并忘记" Click="OnForgetRule"
                                                             Visibility="Collapsed" Padding="9,5" Margin="0,0,6,4" />
                                                     <Button x:Name="RepairRule" Content="修复一次" Click="OnProtectRule" Padding="9,5" Margin="0,0,0,4" />
-                                                    <Button x:Name="DefaultApps" Content="逐项核对默认应用" Click="OnReviewDefaults" Style="{StaticResource Primary}" />
+                                                    <Button x:Name="DefaultApps" Content="核对这条规则" Click="OnReviewDefaults" Style="{StaticResource Primary}" />
                                                 </WrapPanel>
                                                 <Button x:Name="LoginSettings" Visibility="Collapsed" Click="OpenLoginSettings"
                                                         HorizontalAlignment="Left" Style="{StaticResource Quiet}" Padding="0,4"
@@ -415,8 +415,9 @@
                                             </TextBlock>
                                             <TextBlock Style="{StaticResource Caption}" Text="配置中的操作" />
                                             <TextBlock Text="{Binding Action}" TextWrapping="Wrap" />
-                                            <TextBlock Style="{StaticResource Caption}" Text="规则 ID" />
-                                            <TextBlock Text="{Binding Id}" TextWrapping="Wrap" FontSize="12" />
+                                            <Expander Header="规则 ID" Margin="0,10,0,0">
+                                                <TextBlock Text="{Binding Id}" TextWrapping="Wrap" FontSize="12" />
+                                            </Expander>
                                         </StackPanel>
                                     </ScrollViewer>
                                 </Grid>
