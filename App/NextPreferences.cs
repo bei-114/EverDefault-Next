@@ -10,6 +10,7 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
 {
     public bool HideOnLogin { get; init; }
     public bool ResumeObservationOnLogin { get; init; }
+    public bool SplitDefaults { get; init; }
     public UpdateSchedule Updates { get; init; } = new();
     [JsonInclude] public Guid Revision { get; private set; }
 
@@ -28,7 +29,9 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
     {
         try
         {
-            using var file = new FileStream(Location(directory), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var path = Location(directory);
+            if (!File.Exists(path)) return new();
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (file.Length > 65536) return new();
             var saved = JsonSerializer.Deserialize<NextPreferences>(file) ?? new();
             return saved.Updates is { IsValid: true } ? saved : saved with { Updates = new() };

@@ -82,7 +82,7 @@ public partial class MainWindow
         var previous = _worker;
         _worker = state;
         SyncVersion(previous, state);
-        WorkerBadge.Text = state?.Mode ?? "未连接";
+        WorkerBadge.Text = state?.SplitDefaults == true ? "与 2.x 分工" : state?.Mode ?? "未连接";
         WorkerTitle.Text = state switch
         {
             null => "后台未连接",
@@ -95,6 +95,8 @@ public partial class MainWindow
             : $"共 {state.Rules} 条   ·   实时 {state.Monitored}   ·   定时 {state.Scheduled}   ·   " +
               $"手动 {state.Manual}   ·   已检查 {state.Checks} 次\n" +
               $"监听 {state.Watchers} 个键   ·   定期补查 {state.Fallback} 项";
+        if (state?.SplitDefaults == true)
+            WorkerMetrics.Text += $"\nNext 跳过 {state.ExcludedDefaults} 条默认应用规则，仅支持手动核对关联。";
         WorkerNotice.Text = state?.Notice;
         WorkerNotice.Visibility = string.IsNullOrEmpty(state?.Notice) ? Visibility.Collapsed : Visibility.Visible;
         if (previous?.Revision != state?.Revision || previous?.Checks != state?.Checks)
@@ -114,19 +116,23 @@ public partial class MainWindow
         return reply.Status ?? throw new InvalidDataException("后台响应缺少状态。");
     }
 
-    private async Task PollAsync()
+    private async Task<bool> PollAsync()
     {
-        if (_polling || _closed) return;
+        if (_polling || _closed) return false;
         _polling = true;
         var epoch = _epoch;
         try
         {
             var status = await Send(new(WorkerAction.Status));
-            if (epoch == _epoch && !_busy && !_closed) Display(status);
+            if (epoch != _epoch || _busy || _closed) return false;
+            Display(status);
+            return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_closed && epoch == _epoch && !_busy) Display(null);
+            if (_closed || epoch != _epoch || _busy) return false;
+            Display(null);
+            return true;
         }
         finally { _polling = false; }
     }
@@ -229,6 +235,7 @@ public partial class MainWindow
 
     private static (Process child, WorkerStatus state) ConnectBackground()
     {
+        EntryPoint.UserEnvironment().Scope.EnsureAllowed();
         var app = Path.Combine(AppContext.BaseDirectory, "EverDefault.Next.exe");
         var child = Process.Start(new ProcessStartInfo(app, "--worker")
         {
@@ -283,8 +290,7 @@ public partial class MainWindow
         Process? started = null;
         await RunAsync("正在连接后台并核对规则…", () =>
         {
-            if (new WindowsEnvironment().LegacyRunning)
-                throw new InvalidOperationException("2.x 后台仍在运行。规则已保存，尚未切换。请先在旧版中停止后台。");
+            EntryPoint.UserEnvironment().Scope.EnsureAllowed();
             return RuleLaunch.Execute(expected, version, action, id, () =>
             {
                 var connection = ConnectBackground();
@@ -317,12 +323,17 @@ public partial class MainWindow
             var failed = _child.ExitCode != 0;
             _child.Dispose();
             _child = null;
-            await PollAsync();
-            if (!failed || _closed || _worker != null || _attempts >= 3) return;
+            if (!failed || _attempts >= 3) { await PollAsync(); return; }
+            var epoch = _epoch;
             Status.Text = "后台意外退出，正在尝试恢复…";
-            await Task.Delay(TimeSpan.FromSeconds(1 << _attempts++));
-            if (!_closed && !_busy && _worker == null && _child == null)
+            await Task.Delay(TimeSpan.FromSeconds(1 << _attempts));
+            if (await DesktopSession.ShouldRestartAsync(
+                () => !_closed && !_exit && _epoch == epoch && _child == null,
+                () => _busy || _polling, PollAsync, () => _worker == null, () => Task.Delay(250)))
+            {
+                _attempts++;
                 await StartBackgroundAsync();
+            }
         });
     }
 }

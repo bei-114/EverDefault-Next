@@ -7,11 +7,12 @@ namespace EverDefault.Next.Desktop;
 // Keep live badges out of the saved preview and exported report.
 public sealed class RunningLabels : IMultiValueConverter
 {
-    internal sealed record Snapshot(WorkerStatus? Worker, HashSet<Guid> Manual);
+    internal sealed record Snapshot(WorkerStatus? Worker, HashSet<Guid> Manual, HashSet<Guid>? Excluded = null);
 
     internal static string Label(RulePreview row, Snapshot? current)
     {
         if (current == null) return row.StateLabel;
+        if (current.Excluded?.Contains(row.Id) == true) return "分工跳过";
         if (current.Worker?.Protection?.Armed.Contains(row.Id) == true) return "保护中";
         if (row.State != ReviewState.Ready) return row.StateLabel;
         if (current.Worker == null) return "未启用";
@@ -35,14 +36,18 @@ public partial class MainWindow
         if (_editionVersion is not string id || _report == null) return;
         var state = Live ? _worker : null;
         var manual = _report.Data.Rules.Where(r => r.Mode == RuleMode.Manual).Select(r => r.Id).ToHashSet();
-        Rules.Tag = new RunningLabels.Snapshot(state, manual);
+        var excluded = (state?.SplitDefaults ?? _preferences.SplitDefaults)
+            ? _report.Data.Rules.OfType<DefaultAppRule>().Select(r => r.Id).ToHashSet() : null;
+        Rules.Tag = new RunningLabels.Snapshot(state, manual, excluded);
         var running = state == null ? "尚未启用" : state.Paused ? "已暂停" :
             state.Protection?.Armed.Length > 0 ? $"保护中 {state.Protection.Armed.Length} 条" : "只读观察";
-        Summary.Text = $"{running}   ·   {_report.TargetSystem}   ·   {EditionName(id)}";
+        var scope = excluded == null ? "" : $"   ·   分工跳过 {excluded.Count} 条";
+        Summary.Text = $"{running}{scope}   ·   {_report.TargetSystem}   ·   {EditionName(id)}";
         UseLibrary.Content = state == null ? "启用观察" : state.Paused ? "继续观察" : "立即检查";
         UseLibrary.IsEnabled = state != null || _report.Data.Settings?.MonitoringEnabled == true &&
-            _report.Rows.Any(r => r.State is ReviewState.Ready or ReviewState.Review);
+            _report.Rows.Any(r => excluded?.Contains(r.Id) != true && r.State is ReviewState.Ready or ReviewState.Review);
         UseLibrary.ToolTip = !UseLibrary.IsEnabled
-            ? "当前没有可检查的规则，请检查启用状态、暂停或冲突。" : null;
+            ? excluded?.Count == _report.Rows.Count ? "分工时跳过默认应用。请添加应用偏好或资源管理器规则。"
+            : "当前没有可检查的规则，请检查启用状态、暂停或冲突。" : null;
     }
 }

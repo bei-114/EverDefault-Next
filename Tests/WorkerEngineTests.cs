@@ -32,6 +32,8 @@ public sealed class WorkerEngineTests : IDisposable
         public string? DifferentRule { get; set; }
         public Func<RuleBase, Inspection>? InspectRule { get; set; }
         public bool LegacyRunning => Unknown ? throw new IOException("unavailable") : Legacy;
+        public string? SplitFolder { get; set; }
+        public WorkerScope Scope => WorkerScope.Inspect(LegacyRunning, SplitFolder != null, SplitFolder);
         public OsFamily SystemVersion => OsFamily.Win11;
         public List<Feed> Feeds { get; } = [];
         public List<string> Calls { get; } = [];
@@ -79,13 +81,13 @@ public sealed class WorkerEngineTests : IDisposable
 
     private WorkerEngine Open(int ms = 0) => new(Root, _environment, "test", At(ms));
 
-    private string CaptureAssociations()
+    private string CaptureAssociations(RuleMode mode = RuleMode.Manual)
     {
         var path = Directory.CreateDirectory(Path.Combine(_temp, "associations")).FullName;
         var row = new Dictionary<string, object>
         {
             ["$type"] = "EverDefault.Core.Model.DefaultAppRule, EverDefault.Core",
-            ["Id"] = Guid.NewGuid(), ["Name"] = "Viewer", ["Mode"] = (int)RuleMode.Manual,
+            ["Id"] = Guid.NewGuid(), ["Name"] = "Viewer", ["Mode"] = (int)mode,
             ["Extensions"] = new[] { ".pdf", ".png" }, ["ProgId"] = "Wanted",
             ["Protocols"] = new[] { "https" }, ["ProtocolProgId"] = "Wanted"
         };
@@ -93,6 +95,130 @@ public sealed class WorkerEngineTests : IDisposable
         File.WriteAllText(Path.Combine(path, "settings.json"), JsonSerializer.Serialize(new AppSettings()));
         File.WriteAllText(Path.Combine(path, "baselines.json"), "[]");
         return new HandoverStore(Root).Capture(path);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SplitDefaultsExcludeAllSixRulesThroughPollingPausesAndRestarts(bool running)
+    {
+        var legacy = Path.Combine(_temp, "old");
+        var original = WriteLegacy(legacy);
+        _environment.SplitFolder = legacy;
+        _environment.Legacy = running;
+        var preference = Capture();
+        var store = new HandoverStore(Root);
+        var data = store.Load(preference);
+        var mixed = data with { Rules = [.. data.Rules, .. LegacyReader.Read(legacy).Rules] };
+        var version = new EditionWriter(Root).Save(mixed, preference);
+        using (var worker = Open())
+        {
+            var status = Apply(worker, WorkerAction.Activate, 0, version);
+            Assert.True(status.SplitDefaults);
+            Assert.Equal(6, status.ExcludedDefaults);
+            Assert.Equal(1, status.Monitored);
+            Assert.Equal(1, status.Watchers);
+            Assert.Equal(0, status.Manual + status.Scheduled);
+            Apply(worker, WorkerAction.Check, 10);
+            worker.Tick(At(10));
+            Assert.NotEmpty(_environment.Calls);
+            Apply(worker, WorkerAction.Pause, 20);
+            var resumed = Apply(worker, WorkerAction.Resume, 30);
+            Assert.Equal(status.ObservationId, resumed.ObservationId);
+            Assert.NotEqual(Guid.Empty, status.ObservationId);
+            _environment.Legacy = !running;
+            worker.Tick(At(1200));
+            Assert.Equal(version, worker.Status().Version);
+        }
+        using var restarted = Open(1500);
+        Assert.True(restarted.Status().SplitDefaults);
+        Apply(restarted, WorkerAction.Check, 1600);
+        restarted.Tick(At(1600));
+        Assert.All(_environment.Calls, name => Assert.Equal("Monitor", name));
+        Assert.Equal(7, store.Load(version).Rules.Count);
+        Assert.Equal(original, File.ReadAllText(Path.Combine(legacy, "rules.json")));
+        _environment.Legacy = true;
+        File.WriteAllText(Path.Combine(legacy, "rules.json"), "[]");
+        restarted.Tick(At(2800));
+        Assert.Null(restarted.Status().Version);
+        Assert.Contains("2.x", restarted.Status().Notice);
+        Assert.True(_environment.Feeds.Last().Closed);
+    }
+
+    internal static string WriteLegacy(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var json = JsonSerializer.Serialize(Enumerable.Range(0, 6).Select(i => new Dictionary<string, object>
+        {
+            ["$type"] = "EverDefault.Core.Model.DefaultAppRule, EverDefault.Core",
+            ["Id"] = Guid.NewGuid(), ["Name"] = $"Demo-{i}", ["Module"] = 1, ["Enabled"] = true,
+            ["Mode"] = i % 3, ["Extensions"] = Enumerable.Range(0, i == 5 ? 5 : 6).Select(j => $".test{i}{j}"),
+            ["Protocols"] = i < 3 ? new[] { $"demo{i}" } : Array.Empty<string>(),
+            ["ProgId"] = "Example.Tool", ["ProtocolProgId"] = "Example.Tool"
+        }));
+        File.WriteAllText(Path.Combine(folder, "rules.json"), json);
+        return json;
+    }
+
+    [Fact]
+    public void StartingWithDefaultsOnlyInSplitModeExplainsWhyNothingRan()
+    {
+        var version = CaptureAssociations(RuleMode.Monitor);
+        using (var worker = Open())
+            Apply(worker, WorkerAction.Activate, 0, version);
+        _environment.SplitFolder = _temp;
+        using var restarted = Open(10);
+        Assert.Null(restarted.Status().Version);
+        Assert.Contains("分工", restarted.Status().Notice);
+        Assert.Empty(_environment.Calls);
+    }
+
+    [Fact]
+    public void SplitCannotActivateOrResumeOnlyDefaultApps()
+    {
+        var version = CaptureAssociations(RuleMode.Monitor);
+        using var worker = Open();
+        Apply(worker, WorkerAction.Activate, 0, version);
+        Assert.True(RememberedGrants.CanResumeAtLogin(Root, true, OsFamily.Win11));
+        Assert.False(RememberedGrants.CanResumeAtLogin(Root, true, OsFamily.Win11, splitDefaults: true));
+        _environment.SplitFolder = _temp;
+        worker.Tick(At(1100));
+        Assert.Null(worker.Status().Version);
+        Assert.Contains("分工", Send(worker, WorkerAction.Activate, 1200, version).Error);
+        Assert.Empty(_environment.Calls);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("invalid")]
+    [InlineData("oversized")]
+    [InlineData("duplicate")]
+    [InlineData("ambiguous")]
+    [InlineData("module")]
+    [InlineData("custom")]
+    [InlineData("locked")]
+    public void SplitRejectsUnknownLegacyOwnership(string kind)
+    {
+        var original = WriteLegacy(_temp);
+        var file = Path.Combine(_temp, "rules.json");
+        Assert.True(WorkerScope.Inspect(true, true, _temp).SplitDefaults);
+        Assert.Null(WorkerScope.Inspect(true, true, _temp).BlockReason);
+        var modified = kind switch
+        {
+            "invalid" => "[",
+            "oversized" => original + new string(' ', 524288),
+            "duplicate" => original.Replace("\"Module\":1", "\"Module\":1,\"Module\":1"),
+            "ambiguous" => original.Replace("\"Module\":1", "\"module\":3,\"Module\":1"),
+            "module" => original.Replace("\"Module\":1", "\"Module\":2"),
+            "custom" => original.Replace("DefaultAppRule", "CustomRegistryRule"),
+            _ => original
+        };
+        File.WriteAllText(file, modified);
+        if (kind == "missing") File.Delete(file);
+        using var held = kind == "locked" ? File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null;
+        Assert.NotNull(WorkerScope.Inspect(true, true, _temp).BlockReason);
+        Assert.NotNull(WorkerScope.Inspect(true, false, _temp).BlockReason);
+        Assert.Null(WorkerScope.Inspect(false, false, _temp).BlockReason);
     }
 
     [Fact]

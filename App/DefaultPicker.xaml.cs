@@ -20,11 +20,17 @@ public partial class DefaultPicker : RuleForm
             get => _selected;
             set
             {
-                if (_selected == value) return;
-                _selected = value;
-                PropertyChanged?.Invoke(this, new(nameof(Selected)));
-                changed();
+                if (SetChecked(value)) changed();
             }
+        }
+
+        // Batch changes still notify the checkbox, but refresh the totals only once.
+        public bool SetChecked(bool value)
+        {
+            if (_selected == value) return false;
+            _selected = value;
+            PropertyChanged?.Invoke(this, new(nameof(Selected)));
+            return true;
         }
     }
 
@@ -35,6 +41,12 @@ public partial class DefaultPicker : RuleForm
     private bool _busy;
 
     public DefaultPicker() => InitializeComponent();
+
+    internal void UseSaveOnly()
+    {
+        PickerHint.Text = "与 2.x 分工中。新关联仅保存到本机，可手动核对，Next 不会在后台检查。";
+        Accept.Visibility = Visibility.Collapsed;
+    }
 
     internal DefaultPicker(DefaultScan scan) : this()
     {
@@ -92,7 +104,7 @@ public partial class DefaultPicker : RuleForm
 
     private void OnFilter(object sender, RoutedEventArgs e)
     {
-        if (IsLoaded) Filter();
+        if (Summary != null) Filter();
     }
 
     private void Filter()
@@ -113,27 +125,28 @@ public partial class DefaultPicker : RuleForm
     private void UpdateSelection()
     {
         var count = _items.Count(c => c.Selected);
-        var hidden = count - _visible.Count(c => c.Selected);
+        var visibleSelected = _visible.Count(c => c.Selected);
+        var hidden = count - visibleSelected;
         Summary.Text = $"显示 {_visible.Length} / {_items.Length} 项，已选 {count} 项" +
             (hidden > 0 ? $"（其中 {hidden} 项已被筛选隐藏）" : "");
         Accept.IsEnabled = ClearButton.IsEnabled = !_busy && count > 0;
-        SelectButton.IsEnabled = !_busy && _visible.Any(c => !c.Selected);
+        SelectButton.IsEnabled = !_busy && visibleSelected < _visible.Length;
     }
 
     private void OnSelectGroup(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: ChoiceGroup group })
-            foreach (var choice in group.Rows) choice.Selected = true;
+        if (sender is FrameworkElement { DataContext: ChoiceGroup group }) SetSelection(group.Rows, true);
     }
 
-    private void OnSelectVisible(object sender, RoutedEventArgs e)
-    {
-        foreach (var choice in _visible) choice.Selected = true;
-    }
+    private void OnSelectVisible(object sender, RoutedEventArgs e) => SetSelection(_visible, true);
 
-    private void OnClear(object sender, RoutedEventArgs e)
+    private void OnClear(object sender, RoutedEventArgs e) => SetSelection(_items, false);
+
+    private void SetSelection(Choice[] choices, bool selected)
     {
-        foreach (var choice in _items) choice.Selected = false;
+        if (_busy) return;
+        foreach (var choice in choices) choice.SetChecked(selected);
+        UpdateSelection();
     }
 
     private void OnSettings(object sender, RoutedEventArgs e)
@@ -154,7 +167,7 @@ public partial class DefaultPicker : RuleForm
     private void OnAccept(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        ObserveAfterSave = sender == Accept;
+        ObserveAfterSave = sender == Accept && Accept.Visibility == Visibility.Visible;
         SelectedRules = DefaultCatalog.CreateRules(_items.Where(c => c.Selected).Select(c => c.Item));
         if (SelectedRules.Count > 0)
             AcceptForm();

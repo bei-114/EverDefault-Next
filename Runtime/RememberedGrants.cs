@@ -61,7 +61,7 @@ public static class RememberedGrants
     // This read-only login probe never creates a profile or starts the worker.
     public static bool CanResume(string root) => CanResumeAtLogin(root, false, OsFamily.Unknown);
 
-    public static bool CanResumeAtLogin(string root, bool allowObservation, OsFamily system)
+    public static bool CanResumeAtLogin(string root, bool allowObservation, OsFamily system, bool splitDefaults = false)
     {
         try
         {
@@ -70,7 +70,7 @@ public static class RememberedGrants
             // Only a grant-free selection may use the separate read-only opt-in.
             // Never reinterpret invalid or revoked consent as an observation request.
             if (selection.Grants == null)
-                return allowObservation && CanObserve(root, version, selection.Overrides, system);
+                return allowObservation && CanObserve(root, version, selection.Overrides, system, splitDefaults);
             var ids = Open(root, journal, selection);
             var data = new HandoverStore(root).Load(version);
             return data.Settings?.MonitoringEnabled == true &&
@@ -79,7 +79,7 @@ public static class RememberedGrants
         catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
     }
 
-    private static bool CanObserve(string root, string version, PauseOverrides? overrides, OsFamily system)
+    private static bool CanObserve(string root, string version, PauseOverrides? overrides, OsFamily system, bool splitDefaults)
     {
         var data = new HandoverStore(root).Load(version);
         if (data.Settings is not { MonitoringEnabled: true } settings) return false;
@@ -100,7 +100,8 @@ public static class RememberedGrants
             ? settings.OsOverride : system;
         var rows = PreviewEngine.Analyze(data, now, os);
         for (int i = 0; i < rows.Count; i++)
-            if (rows[i].State is ReviewState.Ready or ReviewState.Review &&
+            if (!(splitDefaults && data.Rules[i] is DefaultAppRule) &&
+                rows[i].State is ReviewState.Ready or ReviewState.Review &&
                 data.Rules[i].Mode is RuleMode.Monitor or RuleMode.Schedule)
                 return true;
         return false;

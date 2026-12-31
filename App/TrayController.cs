@@ -19,7 +19,7 @@ public sealed class TrayController : IDisposable
 
     public bool IsAvailable => !_disposed && _tray.Visible && FindWindow("Shell_TrayWnd", null) != 0;
 
-    public TrayController(Action show, Action exit)
+    public TrayController(Action show, Action exit, Action followNotification)
     {
         using var stream = Application.GetResourceStream(
             new Uri("/EverDefault.Next;component/Assets/logo.ico", UriKind.Relative)).Stream;
@@ -37,7 +37,7 @@ public sealed class TrayController : IDisposable
             {
                 if (args.Button == Forms.MouseButtons.Left) show();
             };
-            _tray.BalloonTipClicked += (_, _) => show();
+            _tray.BalloonTipClicked += (_, _) => followNotification();
             _tray.Visible = true;
         }
         catch

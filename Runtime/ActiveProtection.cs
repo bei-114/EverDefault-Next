@@ -11,18 +11,18 @@ internal sealed class ActiveProtection
     private readonly IValueStore? _store;
     private readonly RepairJournal _journal;
     private readonly HandoverStore _archive;
-    private readonly Func<bool> _legacyRunning;
+    private readonly Func<bool> _scopeBlocked;
     private readonly Dictionary<Guid, Queue<DateTime>> _armed = [];
     private IReadOnlyList<RepairEntry> _pending = [];
     private string? _message;
     private bool _journalFault;
 
-    public ActiveProtection(string root, IValueStore? store, Func<bool> legacyRunning)
+    public ActiveProtection(string root, IValueStore? store, Func<bool> scopeBlocked)
     {
         _store = store;
         _journal = new RepairJournal(root);
         _archive = new HandoverStore(root);
-        _legacyRunning = legacyRunning;
+        _scopeBlocked = scopeBlocked;
         Refresh();
         if (_pending.Count > 0)
             _message = "上次的撤销记录仍保留。";
@@ -62,8 +62,8 @@ internal sealed class ActiveProtection
     {
         if (_store == null || _journalFault)
             throw new InvalidOperationException("需使用普通用户后台且撤销记录必须可用。");
-        if (_legacyRunning())
-            throw new InvalidOperationException("无法确认 2.x 后台已退出，已中止写入。");
+        if (_scopeBlocked())
+            throw new InvalidOperationException("无法确认与 2.x 的分工范围，已中止写入。");
         return _store;
     }
 
@@ -201,7 +201,7 @@ internal sealed class ActiveProtection
         }
     }
 
-    public void Resolve(string? version, bool undo)
+    public void Resolve(string version, bool undo, ObservationSession? session, DateTime now)
     {
         // The worker already validated the request revision and journal
         // version. End the live grants even if the on-disk batch changed.
@@ -216,6 +216,7 @@ internal sealed class ActiveProtection
         // and ownership checks as an undo, even though no value is replaced.
         Writer();
         int completed = 0;
+        var affected = new HashSet<Guid>();
         try
         {
             if (undo)
@@ -237,6 +238,7 @@ internal sealed class ActiveProtection
             {
                 if (undo)
                 {
+                    affected.Add(entry.RuleId);
                     var current = Writer().Read(entry.Target);
                     if (current != entry.Before)
                     {
@@ -260,6 +262,10 @@ internal sealed class ActiveProtection
             if (!_journalFault)
                 _message = (undo ? $"已撤销或核对 {completed} 项。" : $"已保留 {completed} 项更改。") +
                     (_pending.Count == 0 ? "" : $"另有 {_pending.Count} 项需要复核，未覆盖后续改动。");
+            // Undo can stop partway or skip a later edit. Check actual values
+            // once per affected rule, including manual rules with no watcher.
+            if (affected.Count > 0 && session?.Version == version && !_scopeBlocked())
+                session.RecheckAfterUndo(affected, now);
         }
     }
 }

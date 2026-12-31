@@ -94,6 +94,7 @@ internal static class WorkerProbe
             return true;
         }
         public bool LegacyRunning => false;
+        public WorkerScope Scope => new(NextPreferences.Load(Directory.GetCurrentDirectory()).SplitDefaults);
         public OsFamily SystemVersion => OsFamily.Win11;
         public IChangeFeed Subscribe(Action<Guid> notify) => new WindowsEnvironment().Subscribe(notify);
         public Inspection Inspect(RuleBase rule, IReadOnlyList<BaselineRecord> baselines) =>
@@ -284,6 +285,40 @@ internal static class WorkerProbe
                 finally { if (!next.HasExited) { next.Kill(); next.WaitForExit(); } }
                 Console.WriteLine("Remembered grant cold process restart, login decision, repair, forget and undo passed.");
             }
+
+            var preference = new NextPreferences { SplitDefaults = true };
+            preference.Save(root.FullName);
+            var mixed = RuleBook.Put(archive.Load(version), new DefaultAppRule
+            {
+                Name = "Excluded", Mode = RuleMode.Monitor, Extensions = [".sample"], ProgId = "Demo.Excluded"
+            });
+            var mixedId = new EditionWriter(engine).Save(mixed, version);
+            using (var split = Start())
+            {
+                try
+                {
+                    RuleLaunch.Execute(null, mixedId, WorkerAction.Check, Guid.Empty,
+                        () => WaitFor(split, s => s.Version == null), Send);
+                    var state = WaitFor(split, s => s.Recent.Select(r => r.RuleId).Distinct().Count() >= 3);
+                    if (!state.SplitDefaults || state.ExcludedDefaults != 1 || state.Monitored != 1 ||
+                        state.ObservationId == Guid.Empty || state.Recent.Any(r => r.RuleName == "Excluded"))
+                        throw new InvalidOperationException("Worker did not partition the mixed library.");
+                    var granted = RuleLaunch.Execute(state, mixedId, WorkerAction.Protect, report.Rows[0].Id,
+                        () => throw new InvalidOperationException(), Send);
+                    if (granted.Protection?.Armed.Length != 1 || File.ReadAllText(theme) != "dark")
+                        throw new InvalidOperationException("Split preference grant failed.");
+                    (preference with { SplitDefaults = false }).Save(root.FullName);
+                    var stopped = WaitFor(split, s => s.Version == null);
+                    if (stopped.Protection is not { Armed.Length: 0, Pending: 1 } || stopped.Watchers != 0)
+                        throw new InvalidOperationException("Changed scope retained write access.");
+                    var undone = Call(WorkerAction.Undo, stopped.Revision, mixedId);
+                    if (File.ReadAllText(theme) != "light") throw new InvalidOperationException("Split undo failed.");
+                    Call(WorkerAction.Stop, undone.Revision);
+                    if (!split.WaitForExit(8000) || split.ExitCode != 0) throw new InvalidOperationException("Split exit failed.");
+                }
+                finally { if (!split.HasExited) { split.Kill(); split.WaitForExit(); } }
+            }
+            Console.WriteLine("Split worker IPC, mixed library, preference grant, scope change and undo passed.");
 
             var output = Path.Combine(root.FullName, "export");
             archive.Export(version, output);

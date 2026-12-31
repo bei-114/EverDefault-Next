@@ -11,6 +11,9 @@ internal sealed class ObservationSession : IDisposable
     private readonly IRuntimeEnvironment _environment;
     private readonly ActiveProtection _protection;
     private readonly ActivityLog _activity;
+    private readonly Guid _observationId = Guid.NewGuid();
+    public bool SplitDefaults { get; }
+    private readonly HashSet<Guid> _excluded;
     private readonly Dictionary<Guid, UnresolvedCheck> _unresolved = [];
     private IReadOnlyDictionary<Guid, DateTime> _rulePauses = new Dictionary<Guid, DateTime>();
     private readonly RuleScheduler _scheduler = new();
@@ -32,9 +35,11 @@ internal sealed class ObservationSession : IDisposable
 
     public ObservationSession(string version, PreviewData data, Progress? progress,
         IRuntimeEnvironment environment, bool paused, DateTime now, ActiveProtection protection, ActivityLog activity,
-        ObservationSession? previous = null)
+        ObservationSession? previous = null, bool splitDefaults = false)
     {
         Version = version;
+        SplitDefaults = splitDefaults;
+        _excluded = splitDefaults ? data.Rules.OfType<DefaultAppRule>().Select(r => r.Id).ToHashSet() : [];
         _data = data;
         _environment = environment;
         _protection = protection;
@@ -54,8 +59,9 @@ internal sealed class ObservationSession : IDisposable
                 else _unresolved[entry.RuleId] = new(entry.Success, entry.Matches);
             }
         }
-        if (previous?.Version == version)
+        if (previous?.Version == version && previous.SplitDefaults == splitDefaults)
         {
+            _observationId = previous._observationId;
             // The 60 most recent checks are not a change log. Preserve the full
             // outcome map and the last alert across a same-version pause/resume.
             _unresolved = new(previous._unresolved);
@@ -64,10 +70,11 @@ internal sealed class ObservationSession : IDisposable
             _manual = new(previous._manual);
         }
         UserPaused = paused;
+        foreach (var id in _excluded) _unresolved.Remove(id);
         Configure(now, progress?.Due);
     }
 
-    public bool ContainsRule(Guid id) => _data.Rules.Any(rule => rule.Id == id);
+    public bool ContainsRule(Guid id) => !_excluded.Contains(id) && _data.Rules.Any(rule => rule.Id == id);
 
     // The host advances deadlines before checking the revision of any command.
     public bool Advance(DateTime now)
@@ -81,19 +88,19 @@ internal sealed class ObservationSession : IDisposable
     {
         var settings = _data.Settings;
         _paused = UserPaused || settings?.PauseUntilUtc > now;
-        _rulePauses = _data.Rules.Where(rule => rule.PausedUntilUtc > now)
+        _rulePauses = _data.Rules.Where(rule => !_excluded.Contains(rule.Id) && rule.PausedUntilUtc > now)
             .GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.Max(r => r.PausedUntilUtc!.Value));
         _nextBoundary = DateTime.MaxValue;
         if (settings?.PauseUntilUtc > now) _nextBoundary = settings.PauseUntilUtc.Value;
         foreach (var rule in _data.Rules)
-            if (rule.PausedUntilUtc > now && rule.PausedUntilUtc < _nextBoundary)
+            if (!_excluded.Contains(rule.Id) && rule.PausedUntilUtc > now && rule.PausedUntilUtc < _nextBoundary)
                 _nextBoundary = rule.PausedUntilUtc.Value;
 
         var os = settings?.OsOverride is OsFamily.Win7 or OsFamily.Win8 or OsFamily.Win10 or OsFamily.Win11
             ? settings.OsOverride : _environment.SystemVersion;
         var checks = PreviewEngine.Analyze(_data, now, os);
-        _rules = _data.Rules.Where((_, i) => checks[i].State is ReviewState.Ready or ReviewState.Review
-            or ReviewState.Paused).ToDictionary(rule => rule.Id);
+        _rules = _data.Rules.Where((rule, i) => !_excluded.Contains(rule.Id) &&
+            checks[i].State is ReviewState.Ready or ReviewState.Review or ReviewState.Paused).ToDictionary(rule => rule.Id);
         var monitors = _rules.Values.Where(r => r.Mode == RuleMode.Monitor).ToArray();
         _monitored = monitors.Length;
         _scheduled = _rules.Values.Count(r => r.Mode == RuleMode.Schedule);
@@ -200,6 +207,14 @@ internal sealed class ObservationSession : IDisposable
             if (!due.Contains(id)) Inspect(_rules[id], now);
     }
 
+    public void RecheckAfterUndo(IEnumerable<Guid> ids, DateTime now)
+    {
+        if (_paused) return;
+        foreach (var id in ids)
+            if (_rules.TryGetValue(id, out var rule) && rule.Enabled && !(rule.PausedUntilUtc > now))
+                Inspect(rule, now, automatic: false);
+    }
+
     private bool Inspect(RuleBase rule, DateTime now, bool automatic = false)
     {
         Inspection result;
@@ -258,7 +273,11 @@ internal sealed class ObservationSession : IDisposable
         _feed?.FallbackCount ?? _monitored, _checks, notice ?? Warning ??
         (_paused && !UserPaused ? "全局暂停到期后自动恢复观察。" : null), _recent.Reverse().ToArray(),
         PauseUntilUtc: _paused && !UserPaused ? _data.Settings?.PauseUntilUtc : null, RulePauses: _rulePauses,
-        AlertSequence: _alertSequence, LastAlert: _lastAlert) { UnresolvedRules = _unresolved.Keys.ToArray() };
+        AlertSequence: _alertSequence, LastAlert: _lastAlert)
+        {
+            ObservationId = _observationId, UnresolvedRules = _unresolved.Keys.ToArray(),
+            SplitDefaults = SplitDefaults, ExcludedDefaults = _excluded.Count
+        };
 
     public void Dispose() => _feed?.Dispose();
 }

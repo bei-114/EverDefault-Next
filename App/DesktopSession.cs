@@ -44,6 +44,19 @@ public sealed class DesktopSession : IDisposable
         }
     }
 
+    // The worker can exit while the desktop is already polling or saving.
+    // Wait for a fresh applied status, not a cached pre-crash connection.
+    internal static async Task<bool> ShouldRestartAsync(Func<bool> current, Func<bool> busy,
+        Func<Task<bool>> poll, Func<bool> disconnected, Func<Task> wait)
+    {
+        while (current())
+        {
+            if (!busy() && await poll()) return current() && !busy() && disconnected();
+            await wait();
+        }
+        return false;
+    }
+
     internal static bool CanResume(string root, bool standardUser, bool legacyRunning, Func<string, bool> eligible)
     {
         if (!standardUser || legacyRunning || !eligible(root)) return false;

@@ -46,6 +46,7 @@ public partial class MainWindow
         RefreshList(selected);
     }
     private bool Live => _protectionVersion != null && _protectionVersion == _worker?.Version;
+    private bool SkipsDefaultApps => Live ? _worker!.SplitDefaults : _preferences.SplitDefaults;
     private RuleBase? SelectedRule => Rules.SelectedItem is RulePreview row ? SourceRule(row.Id) : null;
     private bool ItemPaused(RuleBase rule) => Live && _worker!.RulePauses is { } times
         ? times.ContainsKey(rule.Id) : rule.PausedUntilUtc > DateTime.UtcNow;
@@ -57,11 +58,14 @@ public partial class MainWindow
         CaptureBaseline.Visibility = rule is CustomRegistryRule { MatchType: ValueMatchType.AnyChange }
             ? Visibility.Visible : Visibility.Collapsed;
         PauseItem.Content = ItemPaused(rule) ? "恢复" : "暂停 1 小时";
-        PauseItem.IsEnabled = rule.Enabled && (_protectionVersion == null || Live);
+        PauseItem.IsEnabled = rule.Enabled && (_protectionVersion == null || Live) &&
+            !(Live && SkipsDefaultApps && rule is DefaultAppRule);
         RuleModeHint.Text = Live
             ? "暂停与恢复直接作用于后台。其他编辑另存为新版本。"
             : "修改将保存为独立版本，启用后生效。";
-        if (Live && _worker!.RulePauses?.TryGetValue(rule.Id, out var end) == true)
+        if (SkipsDefaultApps && rule is DefaultAppRule)
+            RuleModeHint.Text = "分工时默认应用仅供手动核对，Next 不执行此规则。";
+        else if (Live && _worker!.RulePauses?.TryGetValue(rule.Id, out var end) == true)
             RuleModeHint.Text = $"已暂停，将于 {end.ToLocalTime():MM-dd HH:mm:ss} 恢复观察。";
     }
 
@@ -141,6 +145,11 @@ public partial class MainWindow
         });
         if (saved == null || saved != _editionVersion || run == null ||
             select != null && SelectedRule?.Id != select) return;
+        if (SkipsDefaultApps && SelectedRule is DefaultAppRule)
+        {
+            Status.Text = "已保存。分工时 Next 跳过默认应用，可在这里手动核对。";
+            return;
+        }
         if (SelectedRule is CustomRegistryRule { MatchType: ValueMatchType.AnyChange } preference &&
             !_report!.Data.Baselines.Any(b => b.RuleId == preference.Id) &&
             run != WorkerAction.Check)
@@ -162,7 +171,8 @@ public partial class MainWindow
         var switching = state?.Version != null && state.Version != _editionVersion;
         return (state == null ? "自动连接用户后台，可能先恢复上次观察和已记住的保护。关闭窗口后继续运行。\n" : "") +
             (switching ? "将替换正在运行的规则，清除全部授权（含已记住的授权），保留撤销记录。\n" : "") +
-            (!Live ? $"启用当前库的 {_report!.Rows.Count} 条规则，按各自状态检查。其他规则不会获得写入权限。\n" : "");
+            (SkipsDefaultApps ? "与 2.x 分工时跳过全部默认应用规则。\n" : "") +
+            (!Live ? $"当前库有 {_report!.Rows.Count} 条规则，将按范围和状态检查。其他规则不会获得写入权限。\n" : "");
     }
 
     private async Task ObserveLibrary()
@@ -170,7 +180,7 @@ public partial class MainWindow
         if (_editionVersion is not string version || !UseLibrary.IsEnabled) return;
         var state = _worker;
         if (!Live && !Confirm(StartNotice(state) +
-            "将记录检查进度和近期变化。默认应用只检测变化，需在 Windows 设置中改回。\n\n启用观察并立即检查？")) return;
+            "将记录检查进度和近期变化。不会改写默认应用。\n\n启用观察并立即检查？")) return;
         await LaunchRuleAsync(state, version, WorkerAction.Check);
     }
 
@@ -224,6 +234,7 @@ public partial class MainWindow
     private async void OnAdopt(object sender, RoutedEventArgs args)
     {
         var wizard = new DefaultPicker();
+        if (_preferences.SplitDefaults) wizard.UseSaveOnly();
         if (await PresentForm(wizard)) await AddGroup(wizard.SelectedRules, wizard.ObserveAfterSave);
     }
 

@@ -65,7 +65,8 @@ public partial class MainWindow
         RememberRule.IsEnabled = ForgetRule.IsEnabled = false;
         if (row == null || SourceRule(row.Id) is not { } rule) return;
         RuleStatus.Text = RuleLabel(row);
-        var recent = Live ? _worker!.Recent.FirstOrDefault(entry => entry.RuleId == rule.Id) : null;
+        var excluded = SkipsDefaultApps && rule is DefaultAppRule;
+        var recent = Live && !excluded ? _worker!.Recent.FirstOrDefault(entry => entry.RuleId == rule.Id) : null;
         var outstanding = Live && _differences.Contains(rule.Id);
         LastCheck.Visibility = recent != null || outstanding ? Visibility.Visible : Visibility.Collapsed;
         LastCheck.Text = recent == null ? (outstanding ? "上次检查仍有问题，详情已移出最近记录。请重新核对。" : "")
@@ -74,7 +75,8 @@ public partial class MainWindow
                 recent.Matches switch { true => "一致", false => "发现差异", null => "需复核" }) + "  ·  " + recent.Message;
         LastCheck.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
             outstanding ? "WarningBrush" : "TextSecondaryBrush");
-        RuleReason.Text = row.State != ReviewState.Ready ? row.Reason : rule switch
+        RuleReason.Text = excluded ? "与 2.x 分工。Next 不执行默认应用规则，也不会为这条规则发送提醒。" :
+            row.State != ReviewState.Ready ? row.Reason : rule switch
         {
             DefaultAppRule => "仅观察默认应用。发生变化后，需要在 Windows 设置中手动改回。",
             NameSpaceRule => "仅观察资源管理器入口。手动移除与恢复请使用主页的入口管理。",

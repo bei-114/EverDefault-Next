@@ -25,6 +25,12 @@ public sealed record WorkerStatus(Guid Revision, string? Version, string Mode, b
     // Older workers only supply Recent. A new worker can report unresolved
     // rules even after their checks have left the 60-entry display history.
     public Guid[]? UnresolvedRules { get; init; }
+    public bool SplitDefaults { get; init; }
+    public int ExcludedDefaults { get; init; }
+
+    // Scope of AlertSequence. A missing ID means an older worker whose
+    // sequence cannot be safely compared across a lost connection.
+    public Guid ObservationId { get; init; }
 }
 
 public enum WorkerAction

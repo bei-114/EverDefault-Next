@@ -49,6 +49,8 @@ public sealed class RememberedGrantsTests : IDisposable
         public Action? AfterWrite { get; set; }
         public bool Writable { get; set; } = true;
         public bool LegacyRunning { get; set; }
+        public string? SplitFolder { get; set; }
+        public WorkerScope Scope => WorkerScope.Inspect(LegacyRunning, SplitFolder != null, SplitFolder);
         public OsFamily SystemVersion => OsFamily.Win11;
         public IValueStore? Values => Writable ? this : null;
         public ProtectedValue Read(ValueTarget target) => new(true, "String", Data.GetValueOrDefault(target.Name, "original"));
@@ -115,6 +117,39 @@ public sealed class RememberedGrantsTests : IDisposable
         Assert.Empty(state.Armed);
         Assert.Empty(state.Remembered);
         Assert.False(RememberedGrants.CanResume(Root));
+    }
+
+    [WindowsFact]
+    public void SplitRestartRestoresOnlyApprovedPreferencesAndRevokesOnConflictingRules()
+    {
+        var setting = Preference();
+        var folder = Path.Combine(_folder, "legacy");
+        var original = WorkerEngineTests.WriteLegacy(folder);
+        _env.SplitFolder = folder;
+        _env.LegacyRunning = true;
+        var version = Save([setting, .. LegacyReader.Read(folder).Rules]);
+        using (var first = Open())
+        {
+            Apply(first, WorkerAction.Activate, version);
+            Apply(first, WorkerAction.ProtectRemembered, version, setting.Id);
+            AssertOnly(first, setting.Id);
+        }
+        _env.Data["Theme"] = "external";
+        Assert.True(RememberedGrants.CanResumeAtLogin(Root, true, OsFamily.Win11, splitDefaults: true));
+        using (var next = Open(5))
+        {
+            AssertOnly(next, setting.Id);
+            Assert.Equal(6, next.Status().ExcludedDefaults);
+            Assert.Single(next.Status().Recent.Select(o => o.RuleId).Distinct());
+            Assert.Equal("dark", _env.Data["Theme"]);
+            Assert.Equal(original, File.ReadAllText(Path.Combine(folder, "rules.json")));
+        }
+        File.WriteAllText(Path.Combine(folder, "rules.json"), original.Replace("DefaultAppRule", "CustomRegistryRule"));
+        _env.Data["Theme"] = "changed";
+        using var blocked = Open(10);
+        AssertInactive(blocked);
+        Assert.Null(blocked.Status().Version);
+        Assert.Equal("changed", _env.Data["Theme"]);
     }
 
     [WindowsFact]

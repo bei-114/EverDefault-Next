@@ -69,7 +69,7 @@ internal static class Program
         var temporary = Directory.CreateTempSubdirectory("edn-preferences-");
         try
         {
-            var expected = new NextPreferences(true, true, true);
+            var expected = new NextPreferences(true, true, true) { SplitDefaults = true };
             Check(NextPreferences.Load(temporary.FullName) == new NextPreferences(), "clean preferences");
             expected.Save(temporary.FullName);
             Check(NextPreferences.Load(temporary.FullName) == expected, "settings round trip");
@@ -96,7 +96,12 @@ internal static class Program
             Check(notifications.IsChecked == true && settings.HasChanges, "preserve unsaved settings");
             ((Button)settings.FindName("Reset")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(!settings.HasChanges && notifications.IsChecked == false, "discard settings draft");
+            var split = (CheckBox)settings.FindName("SplitDefaults");
+            Check(split.IsChecked == false, "exclusive by default");
+            split.IsChecked = true;
+            Check(settings.HasChanges, "split mode draft");
             settings.LoadSettings(new NextPreferences { Updates = new(UpdateCadence.Weekly) }, allowStartup: false);
+            Check(split.IsChecked == false && !settings.HasChanges, "reload resets split mode");
             Check(((RadioButton)settings.FindName("Weekly")).IsChecked == true, "settings cadence");
             Render("settings", 1100, 820);
             activityTab.IsChecked = true;
@@ -262,14 +267,27 @@ internal static class Program
             Protection = observed.Protection! with { Armed = [], Pending = 0 },
             Recent = [new(DateTime.UtcNow, appRule.Id, appRule.Name, true, false, "仅观察。当前选择已失效。")] };
         window.ShowRuntime(mailStatus with { Revision = Guid.NewGuid() }, [observed.Version!]);
-        var loginAlert = mailStatus with { AlertSequence = 2, LastAlert = mailStatus.Recent[0] };
-        Check(MainWindow.NotificationBaseline(null, loginAlert, 0, true) == 0 &&
-            MainWindow.NotificationBaseline(null, loginAlert, 0, false) == 2 &&
-            MainWindow.NotificationBaseline(loginAlert, loginAlert, 2, false) == 2,
-            "login alerts are delivered even on the first status without replay on reconnect");
+        AlertChecks.Run();
+        PickerChecks.Run();
+        int waits = 0, polls = 0;
+        bool Restart(Func<bool> current, bool offline) => DesktopSession.ShouldRestartAsync(
+            current, () => waits < 2, () => Task.FromResult(++polls > 1),
+            () => offline, () => { waits++; return Task.CompletedTask; }).GetAwaiter().GetResult();
+        Check(Restart(() => true, true) && waits == 3 && polls == 2, "retry refused poll after a busy exit");
+        Check(!Restart(() => true, false), "another worker already took over");
+        Check(!Restart(() => polls < 4, true), "cancellation during worker restart");
+        Console.WriteLine("Worker exit during busy polling, follow-up check and restart cancellation passed.");
         Check((string)Control<RadioButton>("AttentionFilter").Content == "1" &&
             Control<TextBlock>("LastCheck").Text.Contains("发现差异"), "live mismatch visible");
         Render("association");
+        window.ShowRuntime(mailStatus with { Revision = Guid.NewGuid(), SplitDefaults = true,
+            ExcludedDefaults = 1, UnresolvedRules = [] }, [observed.Version!]);
+        Check(Control<TextBlock>("RuleStatus").Text == "分工跳过" &&
+            !Control<Button>("PauseItem").IsEnabled &&
+            Control<TextBlock>("LastCheck").Visibility == Visibility.Collapsed &&
+            Control<Button>("DefaultApps").Visibility == Visibility.Visible, "split mode skips associated rules");
+        window.ShowRuntime(mailStatus with { Revision = Guid.NewGuid() }, [observed.Version!]);
+        Console.WriteLine("Split rule status, preferences and manual review passed.");
         Check(Control<Button>("ReviewDefaults").Visibility == Visibility.Visible, "open association review from library");
         var plan = new AssociationReview(Preview.Analyze(RuleBook.New() with { Rules = [
             new DefaultAppRule { Name = "图像", AppName = "照片查看器", Extensions = [".jpg", ".png", ".webp"], ProgId = "Demo.Photos" },

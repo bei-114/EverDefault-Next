@@ -67,13 +67,27 @@ public sealed class ActivityLog(string root)
         return next;
     }
 
+    // Retry only a sharing conflict at open, never a possibly partial write.
+    // The UI only holds its read handle while copying at most 16,512 bytes.
+    internal static FileStream OpenSnapshot(Func<FileStream> open)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return open(); }
+            catch (IOException e) when ((e.HResult & 0xffff) == 32 && attempt < 2)
+            {
+                Thread.Sleep(1);
+            }
+        }
+    }
+
     public void Append(Observation entry)
     {
         Validate(entry);
         var exists = Present();
         if (!exists) Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-        using var stream = File.Open(_file, exists ? FileMode.Open : FileMode.CreateNew,
-            FileAccess.ReadWrite, FileShare.None);
+        using var stream = OpenSnapshot(() => File.Open(_file, exists ? FileMode.Open : FileMode.CreateNew,
+            FileAccess.ReadWrite, FileShare.None));
         using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
         var next = exists ? ReadHeader(reader) : 0;
         if (next > 0)
@@ -99,7 +113,7 @@ public sealed class ActivityLog(string root)
         if (!Present() || limit == 0) return [];
         // Release the file before parsing so filtering and export never hold up the worker.
         byte[] bytes;
-        using (var stream = File.Open(_file, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var stream = OpenSnapshot(() => File.Open(_file, FileMode.Open, FileAccess.Read, FileShare.Read)))
         {
             if (stream.Length > HeaderBytes + Capacity * RowBytes) throw Corrupt();
             bytes = new byte[(int)stream.Length];

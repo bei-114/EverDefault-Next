@@ -37,9 +37,11 @@ public partial class MainWindow
         }
         Task<bool> Eligible() => Task.Run(() =>
         {
-            var environment = new WindowsEnvironment();
+            var environment = EntryPoint.UserEnvironment();
+            var scope = environment.Scope;
             return DesktopSession.CanResume(WindowsEnvironment.Root, environment.Values != null,
-                environment.LegacyRunning, root => RememberedGrants.CanResumeAtLogin(root, observe, environment.SystemVersion));
+                scope.BlockReason != null, root => RememberedGrants.CanResumeAtLogin(
+                    root, observe, environment.SystemVersion, scope.SplitDefaults));
         });
 
         _polling = true;

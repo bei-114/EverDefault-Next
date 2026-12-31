@@ -27,7 +27,7 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel>
                     <TextBlock Text="选择要观察的默认应用" Style="{StaticResource Heading}" />
-                    <TextBlock Text="只列出当前用户明确指定的常用关联。添加后可观察变化并提示，不会改写系统默认应用。"
+                    <TextBlock x:Name="PickerHint" Text="只列出当前用户明确指定的常用关联。添加后可观察变化并提示，不会改写系统默认应用。"
                                Style="{StaticResource Hint}" Margin="0,5,14,0" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">

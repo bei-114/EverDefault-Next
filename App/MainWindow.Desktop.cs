@@ -10,7 +10,7 @@ public partial class MainWindow
     private bool _exit;
     private DateTime _lastNotification;
     private Guid? _notificationTarget;
-    private long _notified;
+    private readonly AlertCursor _alerts = new();
 
     private void ApplyPreferences(NextPreferences preferences)
     {
@@ -25,13 +25,13 @@ public partial class MainWindow
         try
         {
             _tray ??= new TrayController(
-                () => Dispatcher.InvokeAsync(ShowFromTray),
+                () => Dispatcher.InvokeAsync(Reopen),
                 () => Dispatcher.InvokeAsync(() =>
                 {
-                    if (_busy) { ShowFromTray(); return; }
+                    if (_busy) { Reopen(); return; }
                     _exit = true;
                     Close();
-                }));
+                }), () => Dispatcher.InvokeAsync(ShowFromTray));
         }
         catch (Exception ex) { Status.Text = "托盘不可用   ·   " + ex.Message; }
     }
@@ -65,36 +65,55 @@ public partial class MainWindow
     {
         Status.Text = "已保存桌面设置。";
         ApplyPreferences(preferences);
+        SetLibraryAction();
+        ShowProtectionDetail(Rules.SelectedItem as RulePreview);
         if (preferences.Updates.Cadence == UpdateCadence.Off)
             UpdateAvailable.Visibility = Visibility.Collapsed;
     }
 
-    internal static long NotificationBaseline(WorkerStatus? previous, WorkerStatus state, long notified, bool atLogin)
+    internal sealed class AlertCursor
     {
-        // An ordinary reconnect must not repeat the worker's history. A newly
-        // started login worker may already have checked the first few rules.
-        if (atLogin && previous == null) return 0;
-        return state.Version != previous?.Version || state.AlertSequence < notified ? state.AlertSequence : notified;
+        private Guid _observation;
+        private string? _version;
+        private long _notified;
+
+        public (bool ClearTarget, long Delta) Read(WorkerStatus? state, bool atLogin, bool enabled, bool ready)
+        {
+            if (state?.Version == null)
+            {
+                // A missing reply may be a transient disconnect. Keep only the
+                // cursor, never a stale worker status or permission to write.
+                if (state != null || _observation == Guid.Empty || !enabled) _version = null;
+                return (true, 0);
+            }
+            bool fresh = _version != state.Version || _observation != state.ObservationId ||
+                state.AlertSequence < _notified;
+            if (fresh) _notified = atLogin ? 0 : state.AlertSequence;
+            _version = state.Version;
+            _observation = state.ObservationId;
+            if (!enabled) _notified = state.AlertSequence;
+            if (!ready || state.LastAlert == null) return (fresh, 0);
+            var delta = state.AlertSequence - _notified;
+            _notified = state.AlertSequence;
+            return (fresh, delta);
+        }
     }
 
     private void ShowOverview(WorkerStatus? previous, WorkerStatus? state, bool atLogin)
     {
+        var (clear, delta) = _alerts.Read(state, atLogin && previous == null,
+            _preferences.Notifications && _tray != null, DateTime.UtcNow - _lastNotification >= TimeSpan.FromSeconds(15));
+        if (clear) _notificationTarget = null;
         if (state?.Version == null)
         {
-            _notificationTarget = null;
             HomeSummary.Text = "从这里添加规则，保存后可在规则库直接启用观察或保护。";
             return;
         }
         var recent = state.Recent.FirstOrDefault();
         var last = recent == null ? "" : "    ·    最近检查 " + recent.CheckedUtc.ToLocalTime().ToString("HH:mm:ss");
-        HomeSummary.Text = $"{SideMode.Text}    ·    {state.Rules} 条规则    ·    已检查 {state.Checks} 次{last}";
-        if (state.Version != previous?.Version || state.AlertSequence < _notified) _notificationTarget = null;
-        _notified = NotificationBaseline(previous, state, _notified, atLogin);
-        if (!_preferences.Notifications || _tray == null) { _notified = state.AlertSequence; return; }
-        if (state.AlertSequence == _notified || state.LastAlert is not { } notification ||
-            DateTime.UtcNow - _lastNotification < TimeSpan.FromSeconds(15)) return;
-        var delta = state.AlertSequence - _notified;
-        _notified = state.AlertSequence;
+        var scope = state.SplitDefaults ? $"分工跳过 {state.ExcludedDefaults} 条" : $"{state.Rules} 条规则";
+        HomeSummary.Text = $"{SideMode.Text}    ·    {scope}    ·    已检查 {state.Checks} 次{last}";
+        if (delta <= 0 || _tray == null || state.LastAlert is not { } notification) return;
         _lastNotification = DateTime.UtcNow;
         _notificationTarget = notification.RuleId;
         var message = notification.Repaired ? "已修复并核实应用偏好" :

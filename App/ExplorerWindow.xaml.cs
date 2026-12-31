@@ -302,6 +302,7 @@ public partial class ExplorerWindow : Window
         {
             await Task.Run(() =>
             {
+                EntryPoint.UserEnvironment().Scope.EnsureAllowed();
                 if (backup == null) service.Remove(snapshot);
                 else service.Restore(backup);
             });

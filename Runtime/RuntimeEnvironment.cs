@@ -16,13 +16,14 @@ public interface IRuntimeEnvironment
 {
     IValueStore? Values => null;
     bool LegacyRunning { get; }
+    WorkerScope Scope => LegacyRunning ? WorkerScope.Conflict : default;
     OsFamily SystemVersion { get; }
     IChangeFeed Subscribe(Action<Guid> notify);
     Inspection Inspect(RuleBase rule, IReadOnlyList<BaselineRecord> baselines);
 }
 
 [SupportedOSPlatform("windows")]
-public sealed class WindowsEnvironment(bool service = false) : IRuntimeEnvironment
+public sealed class WindowsEnvironment(bool service = false, Func<bool>? splitDefaults = null) : IRuntimeEnvironment
 {
     // An SCM service or an elevated desktop process never gets the writer.
     public IValueStore? Values
@@ -60,6 +61,24 @@ public sealed class WindowsEnvironment(bool service = false) : IRuntimeEnvironme
             var old = Process.GetProcessesByName("EverDefault.Service");
             foreach (var process in old) process.Dispose();
             return old.Length != 0;
+        }
+    }
+
+    public WorkerScope Scope
+    {
+        get
+        {
+            try
+            {
+                var running = LegacyRunning;
+                var split = !service && splitDefaults?.Invoke() == true;
+                if (split && !Environment.UserInteractive) return WorkerScope.Unknown;
+                var common = running && split ? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData,
+                    Environment.SpecialFolderOption.DoNotVerify) : null;
+                return WorkerScope.Inspect(running, split,
+                    string.IsNullOrEmpty(common) ? null : Path.Combine(common, "EverDefault"));
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { return WorkerScope.Unknown; }
         }
     }
 

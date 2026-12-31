@@ -43,8 +43,11 @@ internal static class EntryPoint
         return 2;
     }
 
+    internal static WindowsEnvironment UserEnvironment() =>
+        new(splitDefaults: () => NextPreferences.Load().SplitDefaults);
+
     internal static Task RunWorker(string mode, CancellationToken token) =>
-        WorkerHost.RunAsync(WindowsEnvironment.Root, WindowsEnvironment.PipeName, mode, new WindowsEnvironment(), token);
+        WorkerHost.RunAsync(WindowsEnvironment.Root, WindowsEnvironment.PipeName, mode, UserEnvironment(), token);
 
     // The optional service uses only its own account's profile and pipe.
     // LocalService is an isolated provisioning identity, not a desktop user.

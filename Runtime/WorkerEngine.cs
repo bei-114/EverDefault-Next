@@ -16,6 +16,8 @@ public sealed partial class WorkerEngine : IDisposable
     private Guid _revision = Guid.NewGuid();
     private DateTime _checkLegacy, _flush;
     private bool _legacyBlocked;
+    private sealed class NoSplitTargetsException() :
+        InvalidOperationException("分工时 Next 不运行默认应用规则。请先添加或启用应用偏好或资源管理器规则。");
     public bool StopRequested { get; private set; }
 
     public WorkerEngine(string root, IRuntimeEnvironment environment, string mode, DateTime now)
@@ -26,7 +28,7 @@ public sealed partial class WorkerEngine : IDisposable
         _versions = new HandoverStore(root);
         _journal = new RuntimeJournal(root);
         _activity = new ActivityLog(root);
-        _protection = new ActiveProtection(root, environment.Values, LegacyRunning);
+        _protection = new ActiveProtection(root, environment.Values, ScopeBlocked);
         Directory.CreateDirectory(root);
         _lease = File.Open(Path.Combine(root, "worker.lock"), FileMode.OpenOrCreate,
             FileAccess.ReadWrite, FileShare.None);
@@ -34,9 +36,9 @@ public sealed partial class WorkerEngine : IDisposable
         {
             if (_journal.ReadSelection() is { Version: { } version } state)
             {
-                if (LegacyRunning())
+                if (ReadScope().BlockReason is { } blocked)
                 {
-                    Release("检测到 2.x 后台或无法确认其状态，Next 未启动观察。");
+                    Release(blocked);
                     return;
                 }
                 var remembered = ReadGrants(state);
@@ -49,21 +51,34 @@ public sealed partial class WorkerEngine : IDisposable
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             _protection.Disarm();
-            _notice = "上次版本恢复失败，已停止观察并保留原文件。请重新选择有效的版本。";
+            _notice = e is NoSplitTargetsException ? e.Message :
+                "上次版本恢复失败，已停止观察并保留原文件。请重新选择有效的版本。";
             InvalidateGrants();
         }
     }
 
-    private bool LegacyRunning()
+    private WorkerScope ReadScope()
     {
-        try { return _environment.LegacyRunning; }
-        catch (Exception e) when (e is not OutOfMemoryException) { return true; }
+        try { return _environment.Scope; }
+        catch (Exception e) when (e is not OutOfMemoryException) { return WorkerScope.Unknown; }
     }
+
+    private string? ScopeBlockReason()
+    {
+        var scope = ReadScope();
+        return scope.BlockReason ?? (_active != null && _active.SplitDefaults != scope.SplitDefaults
+            ? "与 2.x 的分工设置已变化，Next 已停止观察并清除授权。请重新启用版本。" : null);
+    }
+
+    private bool ScopeBlocked() => ScopeBlockReason() != null;
 
     private void Activate(string version, bool paused, DateTime now, PauseOverrides? overrides = null)
     {
-        if (LegacyRunning()) throw new InvalidOperationException("请先退出 2.x 后台并确认已停止。");
+        var scope = ReadScope();
+        scope.EnsureAllowed();
         var data = _versions.Load(version);
+        if (scope.SplitDefaults && !data.Rules.Any(r => r.Enabled && r is not EverDefault.Core.Model.DefaultAppRule))
+            throw new NoSplitTargetsException();
         if (data.Settings?.MonitoringEnabled != true)
             throw new InvalidOperationException("该版本已关闭观察。请在规则库中开启观察并启用新版本。");
         // Apply the session overlay to a freshly verified copy. A past time
@@ -81,11 +96,12 @@ public sealed partial class WorkerEngine : IDisposable
         }
         _active?.Flush(_journal);
         var progress = _journal.ReadProgress(version);
-        var candidate = new ObservationSession(version, data, progress, _environment, paused, now, _protection, _activity, _active);
+        var candidate = new ObservationSession(version, data, progress, _environment, paused, now, _protection, _activity,
+            _active, scope.SplitDefaults);
         try
         {
             candidate.Flush(_journal);
-            if (LegacyRunning()) throw new InvalidOperationException("切换期间检测到 2.x 后台，切换已取消。");
+            if (ReadScope() != scope) throw new InvalidOperationException("切换时 2.x 规则范围或分工设置已变化，切换已取消。");
             _journal.Select(version, paused, overrides);
         }
         catch
@@ -202,7 +218,7 @@ public sealed partial class WorkerEngine : IDisposable
                         throw new InvalidOperationException("撤销记录版本不一致，请刷新后重试。");
                     _revision = Guid.NewGuid();
                     ClearConsent();
-                    _protection.Resolve(request.Version, request.Action == WorkerAction.Undo);
+                    _protection.Resolve(request.Version, request.Action == WorkerAction.Undo, _active, now);
                     break;
                 case WorkerAction.Activate:
                     if (string.IsNullOrWhiteSpace(request.Version)) throw new InvalidDataException("请先选择版本。");
@@ -217,8 +233,8 @@ public sealed partial class WorkerEngine : IDisposable
                     break;
                 case WorkerAction.Check:
                     if (_active == null || _legacyBlocked ||
-                        (request.Version != null && request.Version != _active.Version) || LegacyRunning())
-                        throw new InvalidOperationException("没有可以独占观察的活动版本。");
+                        (request.Version != null && request.Version != _active.Version) || ScopeBlocked())
+                        throw new InvalidOperationException("没有可以检查的活动版本，请核对后台与分工状态。");
                     _active.RequestCheck(now);
                     break;
                 case WorkerAction.ReturnToLegacy:
@@ -246,9 +262,9 @@ public sealed partial class WorkerEngine : IDisposable
         if (now >= _checkLegacy)
         {
             _checkLegacy = now.AddSeconds(1);
-            if (LegacyRunning())
+            if (ScopeBlockReason() is { } blocked)
             {
-                Release("检测到 2.x 后台或状态未知，已停止 Next 观察。");
+                Release(blocked);
                 return;
             }
         }

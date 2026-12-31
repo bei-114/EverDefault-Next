@@ -26,6 +26,28 @@ public sealed class ActivityLogTests : IDisposable
         public Inspection Inspect(RuleBase rule, IReadOnlyList<BaselineRecord> baselines) => Result;
     }
 
+    [Theory]
+    [InlineData(32, 1, 2)]
+    [InlineData(32, 5, 3)]
+    [InlineData(5, 1, 1)]
+    public void OnlyShortSharingConflictsAreRetriedBeforeOpening(int error, int failures, int expectedAttempts)
+    {
+        int attempts = 0;
+        FileStream Open()
+        {
+            if (++attempts <= failures) throw new IOException("simulated", error);
+            Directory.CreateDirectory(Root);
+            return File.Create(Path.Combine(Root, "snapshot"));
+        }
+        if (expectedAttempts > failures)
+        {
+            using var snapshot = ActivityLog.OpenSnapshot(Open);
+            Assert.True(snapshot.CanWrite);
+        }
+        else Assert.Throws<IOException>(() => ActivityLog.OpenSnapshot(Open));
+        Assert.Equal(expectedAttempts, attempts);
+    }
+
     [Fact]
     public void WorkerOnlyLogsTransitionsAndRepairsAfterAnExplicitActivation()
     {

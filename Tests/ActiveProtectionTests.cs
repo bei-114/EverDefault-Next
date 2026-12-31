@@ -36,6 +36,8 @@ public sealed class ActiveProtectionTests : IDisposable
         public Dictionary<ValueTarget, ProtectedValue> Data { get; } = new() { [A] = Old, [B] = Old };
         public bool Writable { get; set; } = true;
         public bool LegacyRunning { get; set; }
+        public string? SplitFolder { get; set; }
+        public WorkerScope Scope => WorkerScope.Inspect(LegacyRunning, SplitFolder != null, SplitFolder);
         public OsFamily SystemVersion => OsFamily.Win11;
         public IValueStore? Values => Writable ? this : null;
         public ValueTarget? DenyRead { get; set; }
@@ -102,6 +104,34 @@ public sealed class ActiveProtectionTests : IDisposable
     }
 
     private WorkerEngine Open(int ms = 0) => new(Root, _env, "test", At(ms));
+
+    [Fact]
+    public void SplitAllowsOnlyAuthorizedPreferencesAndRechecksBeforeEachWrite()
+    {
+        var copy = Capture();
+        var folder = Path.Combine(_temp, "legacy");
+        var original = WorkerEngineTests.WriteLegacy(folder);
+        _env.LegacyRunning = true;
+        _env.SplitFolder = folder;
+        using var worker = Open();
+        Applied(worker, WorkerAction.Activate, copy);
+        worker.Tick(At(1));
+        Assert.Equal(0, _env.Attempts);
+        Applied(worker, WorkerAction.Protect, copy, 10);
+        Assert.Equal(Desired, _env.Data[A]);
+        Assert.Equal(1, _env.Writes);
+        Assert.Equal(original, File.ReadAllText(Path.Combine(folder, "rules.json")));
+        _env.Data[A] = External;
+        _env.AfterRead = () => File.WriteAllText(Path.Combine(folder, "rules.json"), "[]");
+        _env.CurrentFeed!.Signal();
+        worker.Tick(At(200));
+        worker.Tick(At(950));
+        Assert.Equal(External, _env.Data[A]);
+        Assert.Equal(1, _env.Attempts);
+        Assert.Empty(worker.Status().Protection!.Armed);
+        worker.Tick(At(1200));
+        Assert.Null(worker.Status().Version);
+    }
 
     private static WorkerReply Send(WorkerEngine worker, WorkerAction action, Copy copy, int ms = 0) =>
         worker.Execute(new(action, worker.Status().Revision, copy.Version,
@@ -201,6 +231,51 @@ public sealed class ActiveProtectionTests : IDisposable
         Assert.NotNull(Send(worker, WorkerAction.KeepChanges, copy with { Version = "wrong" }, 25).Error);
         Assert.Equal(0, Applied(worker, WorkerAction.KeepChanges, copy, 30).Pending);
         Assert.Equal(1, _env.Attempts);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ManualUndoChecksEachRuleOnceAndPersistsTheActualResult(bool laterEdit)
+    {
+        var copy = Capture(RuleMode.Manual, multiple: true);
+        using (var worker = Open())
+        {
+            Applied(worker, WorkerAction.Activate, copy);
+            Applied(worker, WorkerAction.RepairOnce, copy);
+            Assert.True(Assert.Single(worker.Status().Recent).Repaired);
+            if (laterEdit) _env.Data[B] = External;
+
+            var result = Applied(worker, WorkerAction.Undo, copy, 10);
+            Assert.Equal(laterEdit ? 1 : 0, result.Pending);
+            Assert.Empty(result.Armed);
+            Assert.Equal(Old, _env.Data[A]);
+            Assert.Equal(laterEdit ? External : Old, _env.Data[B]);
+            Assert.Equal(laterEdit ? 3 : 4, _env.Attempts);
+            Assert.Equal(2, worker.Status().Checks);
+            Assert.False(worker.Status().Recent[0].Matches);
+            Assert.False(worker.Status().Recent[0].Repaired);
+            Assert.Equal(copy.Id, Assert.Single(worker.Status().UnresolvedRules!));
+        }
+        using var restarted = Open(100);
+        Assert.Equal(copy.Id, Assert.Single(restarted.Status().UnresolvedRules!));
+        Assert.False(restarted.Status().Recent[0].Matches);
+    }
+
+    [Theory]
+    [InlineData(WorkerAction.Pause)]
+    [InlineData(WorkerAction.PauseRule)]
+    public void UndoRespectsPausedObservation(WorkerAction pause)
+    {
+        var copy = Capture(RuleMode.Manual);
+        using var worker = Open();
+        Applied(worker, WorkerAction.Activate, copy);
+        Applied(worker, WorkerAction.RepairOnce, copy);
+        Assert.Null(worker.Execute(new(pause, worker.Status().Revision, copy.Version,
+            RuleId: copy.Id), At(10)).Error);
+        Assert.Equal(0, Applied(worker, WorkerAction.Undo, copy, 20).Pending);
+        Assert.Equal(Old, _env.Data[A]);
+        Assert.Equal(1, worker.Status().Checks);
     }
 
     [Fact]
@@ -305,6 +380,7 @@ public sealed class ActiveProtectionTests : IDisposable
         Assert.Equal(1, _env.Attempts);
         Assert.Equal(0, Applied(worker, WorkerAction.Undo, first, 400).Pending);
         Assert.Equal(Old, _env.Data[A]);
+        Assert.Empty(worker.Status().Recent);
         Assert.Equal(second.Version, Applied(worker, WorkerAction.RepairOnce, second, 500).JournalVersion);
         Assert.Equal(Desired, _env.Data[A]);
         Assert.False(_env.MissingJournal);

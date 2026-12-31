@@ -42,6 +42,7 @@ public partial class SettingsView : UserControl
     internal bool HasChanges => _initialized && ((Dark.IsChecked == true) != _current.DarkMode ||
         (MinimizeToTray.IsChecked == true) != _current.CloseToTray ||
         (Notifications.IsChecked == true) != _current.Notifications ||
+        (SplitDefaults.IsChecked == true) != _current.SplitDefaults ||
         Cadence != _current.Updates.Cadence || LoginChanged);
 
     private void OnEdited(object sender, RoutedEventArgs e)
@@ -75,6 +76,7 @@ public partial class SettingsView : UserControl
         Dark.IsChecked = current.DarkMode;
         MinimizeToTray.IsChecked = current.CloseToTray;
         Notifications.IsChecked = current.Notifications;
+        SplitDefaults.IsChecked = current.SplitDefaults;
         (current.Updates.Cadence switch
         {
             UpdateCadence.Daily => Daily,
@@ -134,6 +136,22 @@ public partial class SettingsView : UserControl
 
     internal void SaveSettings()
     {
+        bool split = SplitDefaults.IsChecked == true;
+        if (split != _current.SplitDefaults)
+        {
+            if (split)
+            {
+                var check = new WindowsEnvironment(splitDefaults: () => true).Scope;
+                if (check.BlockReason is string reason) { Feedback.Text = reason; return; }
+            }
+            var detail = split
+                ? "Next 将跳过全部默认应用规则。2.x 运行时，Next 会检查其本机规则文件，只有全部为默认应用类型才允许分工。不会修改 2.x 或新增保护授权。"
+                : "恢复独占模式。2.x 后台运行时，Next 将拒绝启用。";
+            if (MessageBox.Show(Window.GetWindow(this), detail +
+                "\n\n切换会停止 Next 当前正在运行的观察并清除其保护授权，保留撤销记录。之后请重新启用需要的版本。",
+                "确认更改后台分工", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
+        }
         bool enable = Login.IsChecked == true;
         bool hide = _shortcut == null ? _current.HideOnLogin : enable && HideLogin.IsChecked == true;
         bool observe = _shortcut == null ? _current.ResumeObservationOnLogin : enable && ResumeObservation.IsChecked == true;
@@ -162,6 +180,7 @@ public partial class SettingsView : UserControl
             DarkMode = Dark.IsChecked == true,
             CloseToTray = MinimizeToTray.IsChecked == true,
             Notifications = Notifications.IsChecked == true,
+            SplitDefaults = split,
             HideOnLogin = hide,
             ResumeObservationOnLogin = observe,
             Updates = updates
