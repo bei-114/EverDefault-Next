@@ -49,7 +49,7 @@
                                    VerticalAlignment="Center" Margin="9,0,14,0" />
                         <Border Width="1" Height="18" Background="{DynamicResource CardBorderBrush}" />
                         <Border Background="{DynamicResource AccentSubtleBrush}" CornerRadius="4" Padding="8,3" Margin="14,0">
-                            <TextBlock Text="Preview 10" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
+                            <TextBlock Text="Preview 11" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
                         </Border>
                     </StackPanel>
                 </DockPanel>

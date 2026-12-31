@@ -33,6 +33,30 @@ namespace EverDefault.Core.Model
 
         public abstract RuleModule Module { get; }
 
+        // Scalar metadata (including IDs, timestamps and pause state) is copied
+        // verbatim. Each editable collection must belong to the new rule.
+        public RuleBase DetachedCopy()
+        {
+            var copy = (RuleBase)MemberwiseClone();
+            switch (copy)
+            {
+                case DefaultAppRule app:
+                    app.Extensions = new List<string>(app.Extensions);
+                    app.Protocols = new List<string>(app.Protocols);
+                    app.ProgIdMap = new Dictionary<string, string>(app.ProgIdMap, StringComparer.OrdinalIgnoreCase);
+                    break;
+                case CustomRegistryRule custom:
+                    custom.KeyPatterns = new List<string>(custom.KeyPatterns);
+                    break;
+                case NameSpaceRule entry:
+                    entry.PathPatterns = new List<string>(entry.PathPatterns);
+                    break;
+                default:
+                    throw new NotSupportedException("未知的规则类型。");
+            }
+            return copy;
+        }
+
         public bool Supports(OsFamily family)
         {
             if (family == OsFamily.Unknown)

@@ -206,7 +206,7 @@ public sealed class WorkerEngineTests : IDisposable
         var modified = kind switch
         {
             "invalid" => "[",
-            "oversized" => original + new string(' ', 524288),
+            "oversized" => original + new string(' ', LegacyReader.MaxFileBytes),
             "duplicate" => original.Replace("\"Module\":1", "\"Module\":1,\"Module\":1"),
             "ambiguous" => original.Replace("\"Module\":1", "\"module\":3,\"Module\":1"),
             "module" => original.Replace("\"Module\":1", "\"Module\":2"),

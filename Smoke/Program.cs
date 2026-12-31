@@ -102,6 +102,15 @@ internal static class Program
             Check(settings.HasChanges, "split mode draft");
             settings.LoadSettings(new NextPreferences { Updates = new(UpdateCadence.Weekly) }, allowStartup: false);
             Check(split.IsChecked == false && !settings.HasChanges, "reload resets split mode");
+            var resultLabel = (TextBlock)settings.FindName("SplitStatus");
+            settings.ShowSplitCheck(new(true));
+            Check(resultLabel.Text.Contains("未读取规则"), "offline compatibility result");
+            settings.ShowSplitCheck(new(true, "规则文件正在更新"));
+            Check(resultLabel.Text == "规则文件正在更新", "incompatible result");
+            settings.ShowSplitCheck(new(true) { CheckedRuleCount = 6 });
+            Check(resultLabel.Text.Contains("6 条") && !settings.HasChanges && split.IsChecked == false,
+                "read-only compatibility result and unchanged preferences");
+            Console.WriteLine("Read-only 2.x compatibility feedback passed.");
             Check(((RadioButton)settings.FindName("Weekly")).IsChecked == true, "settings cadence");
             Render("settings", 1100, 820);
             activityTab.IsChecked = true;

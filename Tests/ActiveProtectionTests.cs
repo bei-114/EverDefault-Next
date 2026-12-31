@@ -105,8 +105,10 @@ public sealed class ActiveProtectionTests : IDisposable
 
     private WorkerEngine Open(int ms = 0) => new(Root, _env, "test", At(ms));
 
-    [Fact]
-    public void SplitAllowsOnlyAuthorizedPreferencesAndRechecksBeforeEachWrite()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SplitAllowsOnlyAuthorizedPreferencesAndRechecksBeforeEachWrite(bool pendingPair)
     {
         var copy = Capture();
         var folder = Path.Combine(_temp, "legacy");
@@ -122,7 +124,7 @@ public sealed class ActiveProtectionTests : IDisposable
         Assert.Equal(1, _env.Writes);
         Assert.Equal(original, File.ReadAllText(Path.Combine(folder, "rules.json")));
         _env.Data[A] = External;
-        _env.AfterRead = () => File.WriteAllText(Path.Combine(folder, "rules.json"), "[]");
+        _env.AfterRead = () => File.WriteAllText(Path.Combine(folder, pendingPair ? "rules.json.pending" : "rules.json"), "[]");
         _env.CurrentFeed!.Signal();
         worker.Tick(At(200));
         worker.Tick(At(950));

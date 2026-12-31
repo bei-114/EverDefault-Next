@@ -51,10 +51,16 @@
                 </Border>
                 <Border Style="{StaticResource CardPanel}" Margin="0,12,0,0">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource SectionHeader}" Text="后台分工" Margin="0,0,0,12" />
+                        <DockPanel Margin="0,0,0,10">
+                            <Button x:Name="CheckSplit" DockPanel.Dock="Right" Content="检查 2.x 兼容性"
+                                    ToolTip="只读检查后台和规则范围，不改变当前设置" Click="OnCheckSplit" />
+                            <TextBlock Style="{StaticResource SectionHeader}" Text="后台分工" VerticalAlignment="Center" />
+                        </DockPanel>
                         <CheckBox x:Name="SplitDefaults" Content="与 2.x 分工，Next 跳过所有默认应用规则" />
                         <TextBlock Style="{StaticResource Explanation}"
-                                   Text="即使 2.x 已退出，Next 也只运行应用偏好和资源管理器规则。可随时手动核对关联。两版同时运行时，Next 会只读核对 2.x 的规则类型。发现其他类型或无法确认时将停止观察和保护。此选项不会启动或修改 2.x。" />
+                                   Text="开启后，Next 用户后台只运行应用偏好和资源管理器规则。两版同时运行时，2.x 只能有默认应用规则。检查不会启动或修改 2.x。" />
+                        <TextBlock x:Name="SplitStatus" Visibility="Collapsed" Style="{StaticResource Explanation}"
+                                   AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                 </Border>
                 <Border Style="{StaticResource CardPanel}" Margin="0,12,0,0">

@@ -13,7 +13,7 @@ namespace EverDefault.Next;
 /// </summary>
 public static class RuleBook
 {
-    private const int MaxRules = 10_000;
+    private const int MaxRules = LegacyReader.MaxRules;
     private const int MaxBaselines = 100_000;
     private const int MaxTargets = 4_096;
     private static readonly JsonSerializerOptions ExportJson = new()
@@ -32,22 +32,15 @@ public static class RuleBook
         if (rule == null || rule.Id == Guid.Empty)
             throw new InvalidDataException("规则缺失或没有有效编号。");
         LegacyValidation.CheckRule(rule);
-        static T Copy<T>(T value) => JsonSerializer.SerializeToElement(value).Deserialize<T>()!;
-
         switch (rule)
         {
             case CustomRegistryRule custom when custom.KeyPatterns.Count <= MaxTargets:
-                return Copy(custom);
             case NameSpaceRule ns when ns.PathPatterns.Count <= MaxTargets:
-                return Copy(ns);
+                return rule.DetachedCopy();
             case DefaultAppRule app when app.Extensions.Count <= MaxTargets &&
                 app.Protocols.Count <= MaxTargets && app.ProgIdMap.Count <= MaxTargets:
-                var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var pair in app.ProgIdMap)
-                    if (DefaultAppRule.NormalizeExtension(pair.Key) is not string ext ||
-                        pair.Key.StartsWith('$') || !keys.Add(ext) || string.IsNullOrWhiteSpace(pair.Value))
-                        throw new InvalidDataException("扩展名映射无效或重复。");
-                return Copy(app);
+                LegacyValidation.CheckMap(app.ProgIdMap);
+                return app.DetachedCopy();
             default:
                 throw new InvalidDataException("规则类型无效或目标数量超限。");
         }
@@ -180,7 +173,7 @@ public static class RuleBook
         if (data.Rules.Count > MaxRules || data.Baselines.Count > MaxBaselines)
             throw new InvalidDataException("规则或基线数量超限。");
 
-        var ids = new HashSet<Guid>();
+        var ids = new HashSet<Guid>(data.Rules.Count);
         var rules = new List<RuleBase>(data.Rules.Count);
         foreach (var rule in data.Rules)
         {
@@ -216,7 +209,11 @@ public static class RuleBook
             throw new InvalidDataException("请选择新的 .json 文件。");
         var output = Path.GetFullPath(path);
         var temp = Path.Combine(Path.GetDirectoryName(output)!, Path.GetRandomFileName());
-        var document = RuleDocumentMapper.ToDocument(Snapshot(data).Rules);
+        var snapshot = Snapshot(data);
+        for (int i = 0; i < snapshot.Rules.Count; i++)
+            if (snapshot.Rules[i] is CustomRegistryRule { KeyPatterns.Count: 0 })
+                throw new InvalidDataException($"第 {i + 1} 条自定义规则缺少注册表路径。请补全路径后再导出 2.x 备份。");
+        var document = RuleDocumentMapper.ToDocument(snapshot.Rules);
         var created = false;
         try
         {
@@ -224,7 +221,7 @@ public static class RuleBook
             {
                 created = true;
                 JsonSerializer.Serialize(file, document, ExportJson);
-                if (file.Length > 16 * 1024 * 1024)
+                if (file.Length > LegacyReader.MaxFileBytes)
                 {
                     file.SetLength(0);
                     file.Position = 0;

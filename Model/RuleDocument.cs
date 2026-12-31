@@ -249,10 +249,11 @@ namespace EverDefault.Core.Model
             if (protocols == null)
                 return result;
 
+            var seen = protocols.Count > 1 ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : null;
             foreach (var raw in protocols)
             {
                 var protocol = DefaultAppRule.NormalizeProtocol(raw);
-                if (protocol != null && !result.Contains(protocol, StringComparer.OrdinalIgnoreCase))
+                if (protocol != null && (seen == null || seen.Add(protocol)))
                     result.Add(protocol);
             }
 

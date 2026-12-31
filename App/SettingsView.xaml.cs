@@ -77,6 +77,7 @@ public partial class SettingsView : UserControl
         MinimizeToTray.IsChecked = current.CloseToTray;
         Notifications.IsChecked = current.Notifications;
         SplitDefaults.IsChecked = current.SplitDefaults;
+        SplitStatus.Visibility = Visibility.Collapsed;
         (current.Updates.Cadence switch
         {
             UpdateCadence.Daily => Daily,
@@ -130,6 +131,29 @@ public partial class SettingsView : UserControl
             Login.IsEnabled = false;
             LoginStatus.Text = "无法确认快捷方式归属或当前环境不支持此项。保留现状。";
         }
+    }
+
+    private async void OnCheckSplit(object sender, RoutedEventArgs e)
+    {
+        CheckSplit.IsEnabled = false;
+        SplitStatus.Visibility = Visibility.Visible;
+        SplitStatus.Text = "正在只读检查 2.x 后台和规则文件…";
+        try
+        {
+            var scope = await Task.Run(() => new WindowsEnvironment(splitDefaults: () => true).Scope);
+            ShowSplitCheck(scope);
+        }
+        finally { CheckSplit.IsEnabled = true; }
+    }
+
+    internal void ShowSplitCheck(WorkerScope scope)
+    {
+        SplitStatus.Visibility = Visibility.Visible;
+        SplitStatus.SetResourceReference(TextBlock.ForegroundProperty,
+            scope.BlockReason == null ? "AccentTextBrush" : "WarningBrush");
+        SplitStatus.Text = scope.BlockReason ?? (scope.CheckedRuleCount is int count
+            ? $"本次检查通过。2.x 的 {count} 条规则均为默认应用类型，可使用分工。"
+            : "未检测到 2.x 后台，未读取规则。两版同时运行时会再次核对。");
     }
 
     private void OnSave(object sender, RoutedEventArgs e) => SaveSettings();

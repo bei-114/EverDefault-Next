@@ -12,6 +12,7 @@
     <ProjectReference Include="../Runtime/Next.Runtime.csproj" />
     <None Update="sample-rules.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/v2/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures/v21/*.json" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

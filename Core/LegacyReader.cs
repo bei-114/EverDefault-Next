@@ -8,8 +8,8 @@ namespace EverDefault.Next;
 /// <summary>只预览用户选中的 2.x 导出文档或离线副本。不会探测本机数据目录。</summary>
 public static class LegacyReader
 {
-    private const int MaxFileBytes = 16 * 1024 * 1024;
-    private const int MaxRules = 10_000;
+    public const int MaxFileBytes = 16 * 1024 * 1024;
+    public const int MaxRules = 10_000;
     private const int MaxBaselines = 100_000;
     private const int MaxTargets = 4_096;
 
@@ -47,14 +47,18 @@ public static class LegacyReader
         {
             if ((attributes & FileAttributes.Directory) == 0)
             {
-                using var export = Open(full);
-                ReadExport(export.RootElement, rules);
+                ReadExport(ReadBytes(full).Span, rules);
                 warnings.Add("2.x 导出文件不保留规则 ID 和单项暂停时间。预览已生成新 ID，不代表原规则未暂停。");
                 warnings.Add("导出文件不包含全局设置和基线。未提供的基线状态未知。");
             }
             else
             {
-                using (var raw = Open(Path.Combine(full, "rules.json")))
+                EnsureStablePair(full);
+                // Keep an offline snapshot stable across the subsequent reads.
+                // Live monitoring deliberately never takes this handle.
+                var rulePath = Path.Combine(full, "rules.json");
+                using var snapshot = OpenRead(rulePath);
+                using (var raw = Parse(ReadBytes(snapshot)))
                     ReadRules(raw.RootElement, rules);
 
                 using (var config = Optional(full, "settings.json"))
@@ -72,6 +76,7 @@ public static class LegacyReader
                     else
                         ReadBaselines(history.RootElement, rules, baselines, warnings);
                 }
+                EnsureStablePair(full, waitForWriter: false);
             }
         }
         catch (JsonException ex)
@@ -84,9 +89,44 @@ public static class LegacyReader
             ? t.ToUniversalTime() : DateTime.SpecifyKind(t, DateTimeKind.Utc);
         if (settings?.PauseUntilUtc is DateTime global) settings.PauseUntilUtc = Utc(global);
         foreach (var rule in rules)
+        {
+            rule.CreatedUtc = Utc(rule.CreatedUtc);
+            rule.UpdatedUtc = Utc(rule.UpdatedUtc);
             if (rule.PausedUntilUtc is DateTime until) rule.PausedUntilUtc = Utc(until);
+        }
+        foreach (var row in baselines) row.CapturedUtc = Utc(row.CapturedUtc);
         return new PreviewData(name.Length == 0 ? "离线副本" : name,
             rules.AsReadOnly(), baselines.AsReadOnly(), settings, warnings.AsReadOnly());
+    }
+
+    // 2.x commits rules and baselines under one exclusive lock. The lock
+    // file survives a successful commit, the pending marker does not.
+    // Never acquire a write lock, create a missing file or recover 2.x data.
+    public static void EnsureStablePair(string directory, bool waitForWriter = true)
+    {
+        var path = Path.Combine(directory, "rules.json.pair.lock");
+        // A regular 2.x save briefly holds the file exclusively. Do not
+        // mistake that for an abandoned transaction on the first attempt.
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var flags = new FileInfo(path).Attributes;
+                if (flags == (FileAttributes)(-1)) break;
+                if ((flags & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                    throw new InvalidDataException("2.x 的规则锁文件无效。");
+                using var probe = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                break;
+            }
+            catch (FileNotFoundException) { break; }
+            catch (IOException e) when ((e.HResult & 0xffff) is 32 or 33)
+            {
+                if (!waitForWriter || attempt == 3) throw new IOException("2.x 正在更新规则和基线，请稍后重试。", e);
+                Thread.Sleep(10 << attempt);
+            }
+        }
+        if (new FileInfo(Path.Combine(directory, "rules.json.pending")).Attributes != (FileAttributes)(-1))
+            throw new InvalidDataException("2.x 的规则和基线尚未完成保存。请等待原版保存或恢复完成后再试。");
     }
 
     private static FileAttributes CheckedAttributes(string path)
@@ -103,26 +143,41 @@ public static class LegacyReader
         catch (FileNotFoundException) { return null; }
     }
 
-    private static JsonDocument Open(string path)
+    private static FileStream OpenRead(string path)
     {
         if ((CheckedAttributes(path) & FileAttributes.Directory) != 0)
             throw new InvalidDataException($"{Path.GetFileName(path)} 应为文件。");
-        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+    }
+
+    private static ReadOnlyMemory<byte> ReadBytes(string path)
+    {
+        using var stream = OpenRead(path);
+        return ReadBytes(stream);
+    }
+
+    private static ReadOnlyMemory<byte> ReadBytes(FileStream stream)
+    {
         var length = stream.Length;
         if (length is <= 0 or > MaxFileBytes)
-            throw new InvalidDataException($"{Path.GetFileName(path)} 为空或超过 16 MiB。");
+            throw new InvalidDataException($"{Path.GetFileName(stream.Name)} 为空或超过 16 MiB。");
 
         var bytes = new byte[(int)length];
         stream.ReadExactly(bytes);
         if (stream.ReadByte() != -1)
             throw new IOException("读取期间文件发生变化，请重新选择稳定的离线副本。");
         var offset = bytes.AsSpan().StartsWith(System.Text.Encoding.UTF8.Preamble) ? 3 : 0;
-        return JsonDocument.Parse(bytes.AsMemory(offset), new JsonDocumentOptions
+        return bytes.AsMemory(offset);
+    }
+
+    private static JsonDocument Open(string path) => Parse(ReadBytes(path));
+
+    private static JsonDocument Parse(ReadOnlyMemory<byte> bytes) =>
+        JsonDocument.Parse(bytes, new JsonDocumentOptions
         {
             AllowDuplicateProperties = false,
             MaxDepth = Strict.MaxDepth
         });
-    }
 
     private static void ArrayOf(JsonElement array, string name, int limit)
     {
@@ -153,20 +208,38 @@ public static class LegacyReader
         }
     }
 
-    private static void ReadExport(JsonElement root, List<RuleBase> rules)
+    // Unlike RuleDocument, missing Version and Rules must not acquire valid defaults.
+    private sealed record Portable(int Version, List<RuleDto>? Rules, DateTime ExportedUtc);
+
+    private static void ReadExport(ReadOnlySpan<byte> bytes, List<RuleBase> rules)
     {
-        if (root.ValueKind != JsonValueKind.Object ||
-            !root.TryGetProperty("Version", out var version) || version.ValueKind != JsonValueKind.Number ||
-            !version.TryGetInt32(out var v) || v != 1 || !root.TryGetProperty("Rules", out var items))
+        // Bound collections before the serializer allocates them. Portable v1
+        // contains one root array, rule objects and their target lists/maps.
+        var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { MaxDepth = Strict.MaxDepth });
+        int count = 0, targets = 0;
+        while (reader.Read())
+        {
+            if (reader.CurrentDepth == 2 && reader.TokenType != JsonTokenType.EndObject)
+            {
+                if (reader.TokenType != JsonTokenType.StartObject) throw new InvalidDataException("规则必须为 JSON 对象。");
+                if (++count > MaxRules) throw new InvalidDataException($"Rules 不能超过 {MaxRules} 项。");
+            }
+            if (reader.CurrentDepth == 3 && reader.TokenType is JsonTokenType.StartArray or JsonTokenType.StartObject)
+                targets = 0;
+            if (reader.CurrentDepth == 4 && reader.TokenType is JsonTokenType.String or JsonTokenType.Null &&
+                ++targets > MaxTargets)
+                throw new InvalidDataException($"每个规则目标列表或映射不能超过 {MaxTargets} 项。");
+        }
+
+        var document = JsonSerializer.Deserialize<Portable>(bytes, Strict);
+        if (document is not { Version: 1, Rules: not null } || document.Rules.Count != count)
             throw new InvalidDataException("所选文件应为含 Version 1 和 Rules 的 2.x 导出文档。");
 
-        ArrayOf(items, "Rules", MaxRules);
-        foreach (var item in items.EnumerateArray())
-            CheckRecord(item);
-
-        var document = root.Deserialize<RuleDocument>(Strict)!;
+        rules.EnsureCapacity(count);
         foreach (var dto in document.Rules)
         {
+            if (dto == null) throw new InvalidDataException("规则必须为 JSON 对象。");
+            if (dto.ProgIdMap != null) LegacyValidation.CheckMap(dto.ProgIdMap);
             // 旧映射器会把拼错的枚举静默替换成默认值，预览前必须先校验。
             LegacyValidation.CheckDto(dto);
             var rule = RuleDocumentMapper.ToRule(dto, out var error);

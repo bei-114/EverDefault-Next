@@ -6,11 +6,25 @@ internal static class LegacyValidation
 {
     // 导出文档的枚举是名称。Enum.TryParse 还接受数字、逗号组合，而旧映射器
     // 会在失败后静默选择默认值，因此先检查是否为单个已知名称。
+    private static class Names<T> where T : struct, Enum
+    {
+        internal static readonly HashSet<string> Known = new(Enum.GetNames<T>(), StringComparer.OrdinalIgnoreCase);
+    }
+
     private static void Name<T>(string? text) where T : struct, Enum
     {
-        if (text is null || !Enum.TryParse<T>(text, true, out var value) ||
-            !string.Equals(text, Enum.GetName(value), StringComparison.OrdinalIgnoreCase))
+        if (text is null || !Names<T>.Known.Contains(text))
             throw new InvalidDataException($"导出规则包含未知 {typeof(T).Name}。");
+    }
+
+    public static void CheckMap(Dictionary<string, string> map)
+    {
+        if (map.Count == 0) return;
+        var keys = new HashSet<string>(map.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in map)
+            if (pair.Key.StartsWith('$') || DefaultAppRule.NormalizeExtension(pair.Key) is not { } key ||
+                !keys.Add(key) || string.IsNullOrWhiteSpace(pair.Value))
+                throw new InvalidDataException("扩展名映射无效或重复。");
     }
 
     public static void CheckDto(RuleDto dto)
