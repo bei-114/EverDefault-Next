@@ -41,7 +41,12 @@ internal static class FirstUse
         app.Startup += async (_, _) =>
         {
             try { await Exercise(); }
-            catch (Exception ex) { failure = ex; }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex);
+                failure = ex;
+                if (Find<ContentControl>("FormHost").Content is RuleForm form) form.Finished?.Invoke(false);
+            }
             finally { app.Shutdown(); }
         };
         app.Run();
@@ -85,10 +90,21 @@ internal static class FirstUse
         }
     }
 
+    private static void Fill(TextBox field, string text)
+    {
+        field.BringIntoView();
+        field.Focus();
+        field.SetCurrentValue(TextBox.TextProperty, text);
+        field.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+    }
+
     private static void Click(string caption)
     {
         _window.UpdateLayout();
-        var button = Controls<Button>(_window).Single(b => b.Content as string == caption);
+        var matches = Controls<Button>(_window).Where(b => b.Content as string == caption).ToList();
+        if (matches.Count != 1) throw new InvalidOperationException("Expected one " + caption + " among " +
+            string.Join(" / ", Controls<Button>(_window).Select(b => b.Content as string)));
+        var button = matches[0];
         if (!button.IsEnabled) throw new InvalidOperationException("Disabled: " + caption);
         button.BringIntoView();
         Console.WriteLine("FirstUse Next: click " + caption);
@@ -155,15 +171,20 @@ internal static class FirstUse
         var dialogs = Task.Run(() => Answer(owner, stop.Token));
         Click("自定义规则…");
         await Until("new default rule", () => Find<ContentControl>("FormHost").Content is RuleEditor);
-        ((TextBox)Editor.FindName("RuleName")).Text = Name;
-        ((TextBox)Editor.FindName("ExtensionInput")).Text = ".edn15";
+        await Task.Yield();
+        _window.UpdateLayout();
+        Fill((TextBox)Editor.FindName("RuleName"), Name);
+        Fill((TextBox)Editor.FindName("ExtensionInput"), ".edn15");
+        await Task.Delay(100);
         Click("保存并观察");
+        await Task.Delay(120);
         var hint = ((TextBlock)Editor.FindName("Feedback")).Text;
+        Console.WriteLine("FirstUse Next: validation text " + hint);
         if (!hint.Contains("ProgId", StringComparison.OrdinalIgnoreCase) && !hint.Contains("标识"))
             throw new InvalidOperationException("Missing feedback on absent ProgId. " + hint);
         Console.WriteLine($"FirstUse Next: missing app ID | {hint} | advanced={((RadioButton)Editor.FindName("Advanced")).IsChecked}");
         Capture("02-validation");
-        Controls<TextBox>(Editor).Single(t => AutomationProperties.GetName(t) == "通用 ProgId").Text = "Demo.Viewer";
+        Fill(Controls<TextBox>(Editor).Single(t => AutomationProperties.GetName(t) == "通用 ProgId"), "Demo.Viewer");
         Click("保存并观察");
         await Until("observing", () => Selected == Name && Badge == "观察中");
         Capture("03-running");
@@ -177,7 +198,9 @@ internal static class FirstUse
         await Until("reopened on current rules", () => Selected == Name && Badge == "观察中" && Rows.IsVisible);
         Click("编辑");
         await Until("edit", () => Find<ContentControl>("FormHost").Content is RuleEditor);
-        ((TextBox)Editor.FindName("RuleName")).Text = Renamed;
+        await Task.Yield();
+        _window.UpdateLayout();
+        Fill((TextBox)Editor.FindName("RuleName"), Renamed);
         Click("保存并观察");
         await Until("renamed", () => Selected == Renamed && Badge == "观察中");
         Click("暂停 1 小时");

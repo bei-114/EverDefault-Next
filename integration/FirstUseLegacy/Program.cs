@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,9 +18,10 @@ namespace FirstUseLegacy;
 
 // Use the original compiled pages and their routed click handlers. Replace
 // only the shell (tray, startup registration, online checks and dialogs).
-internal sealed class Program : EverDefault.App.App, IAppHost
+internal sealed class Program : SynchronizationContext, IAppHost
 {
     private readonly PipeClient client = new PipeClient();
+    private readonly BlockingCollection<Action> pending = new BlockingCollection<Action>();
     private string output;
     private int refreshes;
     private string warning;
@@ -40,8 +43,13 @@ internal sealed class Program : EverDefault.App.App, IAppHost
         Require(args.Length == 1 && !Directory.Exists(root) && !File.Exists(root) &&
                 Process.GetProcessesByName("EverDefault.Service").Length == 0 &&
                 FileVersionInfo.GetVersionInfo(worker).FileVersion == "2.1.0.0", "Expected a clean 2.1.0 environment.");
-        var app = new Program { ShutdownMode = ShutdownMode.OnExplicitShutdown, output = Directory.CreateDirectory(args[0]).FullName };
-        app.InitializeComponent();
+        // Compiled BAML requires the original root type. As in the upstream desktop
+        // smoke test, never dispatch App.OnStartup (tray, service and login code).
+        using var disabled = System.Windows.Threading.Dispatcher.CurrentDispatcher.DisableProcessing();
+        var resources = new EverDefault.App.App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        resources.InitializeComponent();
+        var app = new Program { output = Directory.CreateDirectory(args[0]).FullName };
+        SetSynchronizationContext(app);
         using var parent = Process.Start(new ProcessStartInfo(Environment.GetCommandLineArgs()[0], "--hold")
             { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true });
         try
@@ -50,29 +58,31 @@ internal sealed class Program : EverDefault.App.App, IAppHost
                 { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(worker) });
             try
             {
-                int result = app.Run();
+                app.Run();
                 parent.StandardInput.Close();
                 Require(parent.WaitForExit(5000) && process.WaitForExit(12000) && process.ExitCode == 0, "Worker did not shut down.");
-                return result;
+                return 0;
             }
             finally { if (!process.HasExited) process.Kill(); }
         }
         finally { if (!parent.HasExited) parent.Kill(); }
     }
 
-    // Do not call the desktop's OnStartup. The only worker is our owned console process.
-    protected override async void OnStartup(StartupEventArgs e)
+    // Run only async test/command continuations on the same STA as the controls.
+    // The WPF dispatcher itself remains stopped throughout the exercise.
+    public override void Post(SendOrPostCallback callback, object state) => pending.Add(() => callback(state));
+    public override SynchronizationContext CreateCopy() => this;
+
+    private void Run()
     {
-        try
+        var task = Exercise();
+        while (!task.IsCompleted)
         {
-            await Exercise();
-            Shutdown(0);
+            if (!pending.TryTake(out var next, TimeSpan.FromSeconds(30)))
+                throw new TimeoutException("No STA continuation from the rule page.");
+            next();
         }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine(ex);
-            Shutdown(1);
-        }
+        task.GetAwaiter().GetResult();
     }
 
     private static void Require(bool ok, string message)
