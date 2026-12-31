@@ -10,6 +10,37 @@ permissions:
   contents: read
 
 jobs:
+  first-use:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: BUGJI/EverDefault
+          ref: abeb0109ca4b95589fbc65716de090f917220d66 # 2.1.0
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Exercise Next with a clean desktop profile and its user worker
+        run: dotnet run --project Smoke/Next.Smoke.csproj -c Release -- --first-use artifacts/first-use/next
+      - name: Exercise the 2.1.0 desktop controls and temporary user worker
+        if: ${{ !cancelled() }}
+        run: |
+          dotnet build upstream/src/EverDefault.Service/EverDefault.Service.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet run --project integration/FirstUseLegacy/FirstUseLegacy.csproj -c Release -- artifacts/first-use/legacy
+      - uses: actions/upload-artifact@v5
+        if: ${{ !cancelled() }}
+        with:
+          name: First-use-comparison
+          path: artifacts/first-use/**/*.png
+          retention-days: 7
+          if-no-files-found: error
   coexist:
     runs-on: windows-latest
     timeout-minutes: 10

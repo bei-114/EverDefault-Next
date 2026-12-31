@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The original app is referenced for its compiled WPF controls only. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <SourceRoot>$(MSBuildThisFileDirectory)../../upstream/src</SourceRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <ProjectReference Include="$(SourceRoot)/EverDefault.App/EverDefault.App.csproj" />
+    <ProjectReference Include="$(SourceRoot)/EverDefault.Core/EverDefault.Core.csproj" />
+    <ProjectReference Include="$(SourceRoot)/EverDefault.Ipc/EverDefault.Ipc.csproj" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="PresentationCore" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+  </ItemGroup>
+</Project>

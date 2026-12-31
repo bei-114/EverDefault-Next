@@ -14,6 +14,11 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--first-use", var screenshots])
+        {
+            FirstUse.Run(screenshots);
+            return;
+        }
         if (args is ["--verify-coexistence", var next, var legacy, var sandbox])
         {
             CoexistenceProbe.Run(next, legacy, sandbox);
