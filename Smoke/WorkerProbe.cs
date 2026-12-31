@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using EverDefault.Core.Model;
+using EverDefault.Next.Desktop;
 
 namespace EverDefault.Next.Smoke;
 
@@ -177,19 +178,19 @@ internal static class WorkerProbe
             }
 
             WorkerStatus observed;
+            WorkerStatus Send(WorkerRequest request) => Call(request.Action, request.Revision, request.Version, request.RuleId);
             using (var writer = Start())
             {
                 try
                 {
-                    var initial = WaitFor(writer, s => s.Version == null);
-                    Call(WorkerAction.Activate, initial.Revision, version);
-                    var first = WaitFor(writer, s => s.Checks > 0);
-                    Call(WorkerAction.Check, first.Revision);
+                    RuleLaunch.Execute(null, version, WorkerAction.Check, Guid.Empty,
+                        () => WaitFor(writer, s => s.Version == null), Send);
                     observed = WaitFor(writer, s => s.Recent.Select(e => e.RuleId).Distinct().Count() == 3);
                     if (observed.Recent.Any(row => !row.Success || row.Matches != false))
                         throw new InvalidOperationException("Incorrect comparison of a missing test target.");
                     if (File.ReadAllText(theme) != "light") throw new InvalidOperationException("Unexpected write.");
-                    observed = Call(WorkerAction.Protect, observed.Revision, version, report.Rows[0].Id);
+                    observed = RuleLaunch.Execute(observed, version, WorkerAction.Protect, report.Rows[0].Id,
+                        () => throw new InvalidOperationException("Started a duplicate worker."), Send);
                     if (File.ReadAllText(theme) != "dark" || observed.Protection is not { Pending: 1, Armed.Length: 1 })
                         throw new InvalidOperationException("Protection was not applied.");
                     var single = Call(WorkerAction.PauseRule, observed.Revision, version, report.Rows[1].Id);
@@ -224,7 +225,13 @@ internal static class WorkerProbe
                         throw new InvalidOperationException("Undo did not restore the original preference.");
                     var legacy = Call(WorkerAction.ReturnToLegacy, undone.Revision);
                     if (legacy.Version != null || legacy.Watchers != 0) throw new InvalidOperationException("Handoff failed.");
-                    Call(WorkerAction.Stop, legacy.Revision);
+                    var quick = RuleLaunch.Execute(null, version, WorkerAction.Protect, report.Rows[0].Id, () => Call(), Send);
+                    if (File.ReadAllText(theme) != "dark" || quick.Protection?.Armed.Length != 1)
+                        throw new InvalidOperationException("Direct activation and repair failed.");
+                    var clean = Call(WorkerAction.Undo, quick.Revision, version);
+                    if (File.ReadAllText(theme) != "light" || clean.Protection?.Pending != 0)
+                        throw new InvalidOperationException("New launch path lost undo.");
+                    Call(WorkerAction.Stop, clean.Revision);
                     if (!reader.WaitForExit(8000) || reader.ExitCode != 0)
                         throw new InvalidOperationException("Worker did not stop.");
                 }
@@ -241,6 +248,7 @@ internal static class WorkerProbe
                     throw new InvalidDataException("Changed original bytes.");
             Console.WriteLine("Worker IPC, checks, abrupt exit, recovery, handoff, stop and file comparison passed.");
             Console.WriteLine("Protection IPC and undo after restart passed on an isolated preference.");
+            Console.WriteLine("Quick launch, read-only checks, protection and undo passed.");
             return (observed, report);
         }
         finally { root.Delete(recursive: true); }

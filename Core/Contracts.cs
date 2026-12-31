@@ -56,7 +56,8 @@ public sealed record RulePreview(Guid Id, string Name, string Module, string Tar
 
 public sealed record ReviewReport(PreviewData Data, IReadOnlyList<RulePreview> Rows, DateTime CheckedUtc)
 {
-    public string TargetSystem => Preview.TargetOs(Data) switch
+    public OsFamily AnalyzedSystem { get; init; } = Preview.TargetOs(Data);
+    public string TargetSystem => AnalyzedSystem switch
     {
         OsFamily.Win7 => "Windows 7",
         OsFamily.Win8 => "Windows 8",

@@ -1,9 +1,10 @@
 using System.Windows;
+using System.Windows.Controls;
 using Microsoft.Win32;
 
 namespace EverDefault.Next.Desktop;
 
-public partial class ActivityWindow : Window
+public partial class ActivityView : UserControl
 {
     private sealed record Row(string Time, string Result, string Id, bool Attention, bool Failed);
     private readonly ActivityLog _log = new(WindowsEnvironment.Root);
@@ -11,18 +12,30 @@ public partial class ActivityWindow : Window
     private IReadOnlyList<Observation> _visible = [];
     private bool _readFailed;
 
-    public ActivityWindow() => InitializeComponent();
-
-    private async void LoadHistory(object sender, RoutedEventArgs e)
+    public ActivityView()
     {
-        CatalogTheme.Apply(this);
-        await Reload();
+        InitializeComponent();
+        ShowResults();
+    }
+
+    internal void Search()
+    {
+        Query.Focus();
+        Query.SelectAll();
+    }
+
+    internal void Export()
+    {
+        if (Actions.IsEnabled && ExportButton.IsEnabled) ExportHistory(this, new RoutedEventArgs());
     }
 
     private async void Refresh(object sender, RoutedEventArgs e) => await Reload();
 
+    internal Task OpenAsync() => Reload();
+
     private async Task Reload(bool clear = false)
     {
+        if (!Actions.IsEnabled) return;
         Actions.IsEnabled = false;
         Status.Text = clear ? "正在清空…" : "正在读取…";
         try
@@ -48,7 +61,7 @@ public partial class ActivityWindow : Window
 
     private void OnFilter(object sender, RoutedEventArgs e)
     {
-        if (IsLoaded && Actions.IsEnabled) ShowResults();
+        if (IsInitialized && Actions.IsEnabled) ShowResults();
     }
 
     private void ShowResults()
@@ -74,7 +87,7 @@ public partial class ActivityWindow : Window
             FileName = $"EverDefault-活动记录-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
             OverwritePrompt = false
         };
-        if (picker.ShowDialog(this) != true) return;
+        if (picker.ShowDialog(Window.GetWindow(this)) != true) return;
         var selected = _visible;
         var path = picker.FileName;
         Actions.IsEnabled = false;
@@ -92,11 +105,9 @@ public partial class ActivityWindow : Window
 
     private async void ClearHistory(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "清空本机所有活动记录，包括筛选隐藏的记录？此操作无法撤销。\n\n" +
+        if (MessageBox.Show(Window.GetWindow(this), "清空本机所有活动记录，包括筛选隐藏的记录？此操作无法撤销。\n\n" +
             "各版本的检查进度、最近检查和修复撤销记录均会保留。", "清空活动记录",
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
             await Reload(clear: true);
     }
-
-    private void CloseWindow(object sender, RoutedEventArgs e) => Close();
 }

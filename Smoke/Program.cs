@@ -40,6 +40,8 @@ internal static class Program
             var root = (FrameworkElement)(dialog ?? window).Content;
             if (dialog != null && root is Panel panel && panel.Background == null)
                 panel.Background = dialog.Background;
+            if (dialog != null && root is Border border && border.Background == null)
+                border.Background = dialog.Background;
             root.Measure(new Size(width, height));
             root.Arrange(new Rect(0, 0, width, height));
             root.UpdateLayout();
@@ -68,21 +70,86 @@ internal static class Program
             Check(NextPreferences.Load(temporary.FullName) == expected, "settings round trip");
             File.WriteAllText(Path.Combine(temporary.FullName, "preferences.json"), "{");
             Check(NextPreferences.Load(temporary.FullName) == new NextPreferences(), "corrupt preferences");
-            var fixture = expected with { HideOnLogin = true, Updates = new(UpdateCadence.Weekly) };
-            Render("settings", 665, 790, new SettingsWindow(fixture, allowStartup: false));
+            var windows = app.Windows.Count;
+            var settings = Control<SettingsView>("SettingsPage");
+            var activity = Control<ActivityView>("ActivityPage");
+            var settingsTab = Control<RadioButton>("SettingsTab");
+            var activityTab = Control<RadioButton>("ActivityTab");
+            settingsTab.IsChecked = true;
+            Check(settings.Visibility == Visibility.Visible && activity.Visibility == Visibility.Collapsed &&
+                Control<ScrollViewer>("HomePage").Visibility == Visibility.Collapsed, "settings in main window");
+            var notifications = (CheckBox)settings.FindName("Notifications");
+            notifications.IsChecked = true;
+            Check(settings.HasChanges, "settings draft");
+            activityTab.IsChecked = true;
+            Check(activity.Visibility == Visibility.Visible && settings.Visibility == Visibility.Collapsed &&
+                settingsTab.IsChecked == false && app.Windows.Count == windows, "inline activity navigation");
+            Render("activity");
+            var query = (TextBox)activity.FindName("Query");
+            query.Text = "4af0";
+            settingsTab.IsChecked = true;
+            Check(notifications.IsChecked == true && settings.HasChanges, "preserve unsaved settings");
+            ((Button)settings.FindName("Reset")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(!settings.HasChanges && notifications.IsChecked == false, "discard settings draft");
+            settings.LoadSettings(new NextPreferences { Updates = new(UpdateCadence.Weekly) }, allowStartup: false);
+            Check(((RadioButton)settings.FindName("Weekly")).IsChecked == true, "settings cadence");
+            Render("settings", 1100, 820);
+            activityTab.IsChecked = true;
+            Check(query.Text == "4af0" && app.Windows.Count == windows, "preserve activity filter");
+            Control<RadioButton>("HomeTab").IsChecked = true;
             DesktopProbe.Verify(temporary.FullName);
         }
         finally { temporary.Delete(true); }
-        var editor = new RuleEditorWindow(protectedReport.Data.Rules[0]);
+        var initialWindows = app.Windows.Count;
+        var editor = new RuleEditor(protectedReport.Data.Rules[0]);
+        var editing = window.PresentForm(editor);
         Check(((RadioButton)editor.FindName("ValueTab")).IsChecked == true, "preference editor");
-        Render("editor", 760, 760, editor);
-        var adopt = new AdoptDefaultsWindow();
+        Render("editor", 1100, 820);
+        Check(app.Windows.Count == initialWindows && !editing.IsCompleted, "inline preference editor");
+        editor.Finished!(false);
+        Check(editing.IsCompletedSuccessfully && !editing.Result, "cancel inline editor");
+        var create = new RuleEditor(preference: true);
+        var creating = window.PresentForm(create);
+        Render("preference", 1100, 780);
+        var run = (Button)create.FindName("SaveAndRun");
+        Check(run.IsEnabled && (string)run.Content == "保存并保护" &&
+            ((RadioButton)create.FindName("Baseline")).IsChecked == true, "new preference ready to capture");
+        ((RadioButton)create.FindName("ManualMode")).IsChecked = true;
+        Check((string)run.Content == "保存并修复一次", "manual preference must not promise ongoing protection");
+        ((CheckBox)create.FindName("RuleEnabled")).IsChecked = false;
+        Check(!run.IsEnabled, "disabled rule cannot be started");
+        ((CheckBox)create.FindName("RuleEnabled")).IsChecked = true;
+        var draft = (RuleDraft)create.DataContext;
+        draft.Name = "示例偏好";
+        draft.Keys = @"HKCU\Software\DemoVendor\DemoEditor";
+        draft.ValueName = "Theme";
+        ((RadioButton)create.FindName("MonitorMode")).IsChecked = true;
+        run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(creating.IsCompletedSuccessfully && creating.Result && create.RunAfterSave &&
+            create.Result is CustomRegistryRule { Action: RuleAction.Restore, OnMismatch: RuleAction.Restore,
+                MatchType: ValueMatchType.AnyChange, Mode: RuleMode.Monitor }, "editor passes explicit protection intent");
+        var adopt = new DefaultPicker(new DefaultScan([
+            new("网页", "http", "Demo.Browser", "示例浏览器"),
+            new("网页", "https", "Demo.Browser", "示例浏览器"),
+            new("图片", ".png", "Demo.Photo", "示例看图"),
+            new("图片", ".jpg", "Demo.Photo", "示例看图")], 10, 1));
+        var choosing = window.PresentForm(adopt);
+        Render("adopt");
+        Check(adopt.SelectedRules.Count == 0, "no default preselected");
+        var selectAll = (Button)adopt.FindName("SelectButton");
+        selectAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(((Button)adopt.FindName("Accept")).IsEnabled && ((Button)adopt.FindName("OnlySave")).IsEnabled,
+            "observation and save-only choices");
+        ((Button)adopt.FindName("Accept")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(choosing.IsCompletedSuccessfully && choosing.Result && adopt.ObserveAfterSave &&
+            adopt.SelectedRules.Count > 0 && adopt.SelectedRules.All(r => r.Action == RuleAction.LogOnly) &&
+            app.Windows.Count == initialWindows && Control<Border>("Navigation").IsEnabled, "inline default picker");
+        RuleFlowProbe.Verify(create.Result!, adopt.SelectedRules);
         var entry = new ExplorerEntry("此电脑 · 当前用户", @"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace",
             new Guid("76a92109-a444-48b4-970d-962207526883"), "示例云盘", "来源待核对");
         var snapshot = new ExplorerSnapshot(entry, entry.Label);
         var entryBackup = new ExplorerBackup(Guid.NewGuid(), DateTime.UtcNow, snapshot);
         var explorer = new ExplorerWindow(new ExplorerScan([entry], 0, 0, 0), [snapshot], [entryBackup]);
-        Render("adopt", 780, 610, adopt);
         Render("explorer", 780, 610, explorer);
         ((TextBox)explorer.FindName("Search")).Text = "another";
         Check(!explorer.PreviewRemoval(entry), "hidden entry");
@@ -96,12 +163,15 @@ internal static class Program
         Render("recovery", 830, 675, recovery);
         Render("service", 620, 540, new ServiceWindow());
         Check(new WindowsEnvironment(service: true).Values == null, "service never gets a writer");
-        Check(adopt.SelectedRules.Count + explorer.SelectedRules.Count == 0, "nothing preselected");
-        Render("activity", 780, 560, new ActivityWindow());
+        Check(explorer.SelectedRules.Count == 0, "nothing preselected");
         var commands = new CommandWindow([new("立即检查", () => { }), new("新建规则", () => { })]);
         ((TextBox)commands.FindName("Query")).Text = "规则";
         Check(((ListBox)commands.FindName("Choices")).Items.Count == 1, "command search");
         Render("commands", 560, 390, commands);
+        window.ShowEdition(observed.Version!, Preview.Analyze(protectedReport.Data, system: new WindowsEnvironment().SystemVersion));
+        Check(Control<Button>("ProtectRule").IsEnabled && Control<TextBlock>("RuleStatus").Text == "未启用" &&
+            (string)Control<Button>("UseLibrary").Content == "启用观察", "can start from library without worker");
+        Render("saved", 900, 560);
         window.ShowRuntime(observed with { Paused = true, PauseUntilUtc = DateTime.UtcNow.AddHours(1) }, [observed.Version!]);
         Check(Control<Border>("PauseBanner").Visibility == Visibility.Visible && !Control<Button>("PauseHour").IsEnabled, "pause banner");
         Control<RadioButton>("RuntimeTab").IsChecked = true;
@@ -117,9 +187,39 @@ internal static class Program
         Check((string)Control<Button>("PauseItem").Content == "恢复" && !Control<Button>("RepairRule").IsEnabled, "paused rule");
         window.ShowRuntime(observed, [observed.Version!]);
         Check(!Control<Button>("ProtectRule").IsEnabled && Control<Button>("RepairRule").IsEnabled, "armed rule");
+        Check(Control<TextBlock>("RuleStatus").Text == "保护中" &&
+            (string)Control<RadioButton>("ReadyFilter").Content == "1", "live badges reflect actual grant");
+        Render("armed");
         Control<ListBox>("Rules").SelectedIndex = 1;
         Check(Control<Button>("ProtectRule").IsEnabled, "eligible schedule");
         Render("protection");
+        var appRule = new DefaultAppRule { Name = "邮件链接", Protocols = ["mailto"], ProtocolProgId = "Demo.Mail" };
+        var association = Preview.Analyze(RuleBook.New() with { Rules = [appRule] });
+        window.ShowEdition(observed.Version!, association);
+        Check(Control<Button>("ProtectRule").Visibility == Visibility.Collapsed &&
+            Control<Button>("DefaultApps").Visibility == Visibility.Visible &&
+            Control<TextBlock>("RuleReason").Text.Contains("仅观察"), "associations never offer automatic repair");
+        var mailStatus = observed with { Rules = 1, Checks = observed.Checks + 1,
+            Protection = observed.Protection! with { Armed = [], Pending = 0 },
+            Recent = [new(DateTime.UtcNow, appRule.Id, appRule.Name, true, false, "仅观察。当前选择已失效。")] };
+        window.ShowRuntime(mailStatus with { Revision = Guid.NewGuid() }, [observed.Version!]);
+        Check((string)Control<RadioButton>("AttentionFilter").Content == "1" &&
+            Control<TextBlock>("LastCheck").Text.Contains("发现差异"), "live mismatch visible");
+        Render("association");
+        window.ShowRuntime(mailStatus with { Recent = [], Checks = mailStatus.Checks + 1 }, [observed.Version!]);
+        Check((string)Control<RadioButton>("AttentionFilter").Content == "0", "resolved mismatch clears");
+        foreach (var changed in new[] { observed with { Version = "unseen" }, observed with { Paused = true },
+            observed with { Protection = observed.Protection! with { Available = false } } })
+        {
+            var sent = false;
+            try
+            {
+                RuleLaunch.Execute(null, observed.Version!, WorkerAction.Protect, protectedReport.Rows[0].Id,
+                    () => changed, _ => { sent = true; return changed; });
+                throw new Exception("Accepted an unexpected session.");
+            }
+            catch (InvalidOperationException) { Check(!sent, "no command after unexpected connection"); }
+        }
         var demo = Preview.Demo();
         var temporaryPause = new PauseView(false, null, new Dictionary<Guid, DateTime>
             { [demo.Rows[3].Id] = DateTime.UtcNow.AddHours(1) });
@@ -154,7 +254,7 @@ internal static class Program
         Control<RadioButton>("StorageTab").IsChecked = true;
         Check(Control<ScrollViewer>("StoragePage").Visibility == Visibility.Visible, "storage page");
         Control<Button>("Dismiss").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Check(!Control<RadioButton>("ResultsTab").IsEnabled && list.Items.Count == 0, "dismiss");
+        Check(Control<RadioButton>("ResultsTab").IsEnabled && list.Items.Count == 0, "dismiss keeps library reachable");
         Console.WriteLine("WPF smoke passed: preferences, editor, catalogs, activity, commands, pause controls, navigation, filtering, themes and dismiss.");
         app.Shutdown();
     }

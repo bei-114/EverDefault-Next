@@ -48,41 +48,28 @@ public partial class MainWindow
     {
         if (_closed) return;
         Reopen();
-        if (_notificationTarget is not Guid target || _busy) return;
+        if (_notificationTarget is not Guid target || _busy || Editing) return;
         _notificationTarget = null;
         if (Live && SourceRule(target) != null) SelectRule(target);
         else RuntimeTab.IsChecked = true;
     }
 
-    private void OnPreferences(object sender, RoutedEventArgs args)
-    {
-        if (_settingsOpen) return;
-        _settingsOpen = true;
-        _updateRequest?.Cancel();
-        try
-        {
-            var dialog = new SettingsWindow(NextPreferences.Load()) { Owner = this };
-            if (dialog.ShowDialog() == true && dialog.Result is { } preferences)
-            {
-                Status.Text = "已保存桌面设置。";
-                ApplyPreferences(preferences);
-                if (preferences.Updates.Cadence == UpdateCadence.Off)
-                    UpdateAvailable.Visibility = Visibility.Collapsed;
-            }
-        }
-        finally { _settingsOpen = false; }
-        _ = CheckUpdatesAsync();
-    }
+    private void OnPreferences(object sender, RoutedEventArgs args) => SettingsTab.IsChecked = true;
 
-    private void OnActivity(object sender, RoutedEventArgs args) =>
-        new ActivityWindow { Owner = this }.ShowDialog();
+    private void OnSettingsSaved(NextPreferences preferences)
+    {
+        Status.Text = "已保存桌面设置。";
+        ApplyPreferences(preferences);
+        if (preferences.Updates.Cadence == UpdateCadence.Off)
+            UpdateAvailable.Visibility = Visibility.Collapsed;
+    }
 
     private void ShowOverview(WorkerStatus? previous, WorkerStatus? state)
     {
         if (state?.Version == null)
         {
             _notificationTarget = null;
-            HomeSummary.Text = "新建规则库或打开已有备份。每次编辑都会保存独立版本，启用前可先检查。";
+            HomeSummary.Text = "从这里添加规则，保存后可在规则库直接启用观察或保护。";
             return;
         }
         var recent = state.Recent.FirstOrDefault();
@@ -148,7 +135,7 @@ public partial class MainWindow
             new("Windows 服务部署", () => OnServices(this, args)),
             new("本机副本", () => StorageTab.IsChecked = true),
             new("设置", () => OnPreferences(this, args)),
-            new("活动记录", () => OnActivity(this, args)),
+            new("活动记录", () => ActivityTab.IsChecked = true),
             new("打开最新版本", () => OnLatest(this, args)),
             new("打开 JSON 备份", () => OnOpenFile(this, args)),
             new("添加规则", () => OnAdd(this, args)),

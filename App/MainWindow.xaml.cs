@@ -20,8 +20,10 @@ public partial class MainWindow : Window
         InitializeComponent();
         SetupRuntime();
         _preferences = preferences;
+        SettingsPage.Saved += OnSettingsSaved;
         Closed += (_, _) =>
         {
+            SettingsPage.Leave();
             _updateTimer.Stop();
             _updateRequest?.Cancel();
             _tray?.Dispose();
@@ -32,10 +34,34 @@ public partial class MainWindow : Window
 
     private void Navigate(object sender, RoutedEventArgs e)
     {
+        var leavingSettings = SettingsPage.Visibility == Visibility.Visible && sender != SettingsTab;
+        if (ActivityPage.Visibility == Visibility.Visible) Status.Text = "";
         HomePage.Visibility = sender == HomeTab ? Visibility.Visible : Visibility.Collapsed;
         ResultsPage.Visibility = sender == ResultsTab ? Visibility.Visible : Visibility.Collapsed;
         StoragePage.Visibility = sender == StorageTab ? Visibility.Visible : Visibility.Collapsed;
         RuntimePage.Visibility = sender == RuntimeTab ? Visibility.Visible : Visibility.Collapsed;
+        ActivityPage.Visibility = sender == ActivityTab ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPage.Visibility = sender == SettingsTab ? Visibility.Visible : Visibility.Collapsed;
+        if (sender == ResultsTab && _report == null && !_busy)
+            OnLatest(sender, e);
+        if (sender == SettingsTab)
+        {
+            _updateRequest?.Cancel();
+            if (!SettingsPage.HasChanges)
+                SettingsPage.LoadSettings(IsLoaded ? NextPreferences.Load() : _preferences, IsLoaded);
+            Status.Text = "设置   ·   Ctrl+S 保存修改";
+        }
+        else if (leavingSettings)
+        {
+            SettingsPage.Leave();
+            Status.Text = SettingsPage.HasChanges ? "设置草稿已保留，尚未保存。" : "";
+            if (IsLoaded) _ = CheckUpdatesAsync();
+        }
+        if (sender == ActivityTab)
+        {
+            Status.Text = "活动记录   ·   Ctrl+F 搜索规则编号";
+            if (IsLoaded) _ = ActivityPage.OpenAsync();
+        }
         if (sender == RuntimeTab)
         {
             Status.Text = "归档与启用版本不会授予写入权限。";
@@ -75,6 +101,8 @@ public partial class MainWindow : Window
         ArgumentNullException.ThrowIfNull(report);
         _editionVersion = null;
         UseLibrary.Content = "保存为版本";
+        UseLibrary.IsEnabled = true;
+        Rules.Tag = null;
         _protectionVersion = null;
         _report = null;
         Search.Clear();
@@ -94,14 +122,32 @@ public partial class MainWindow : Window
                       (data.Settings == null ? "无设置副本" : "含设置副本") + "   ·   未执行任何操作";
     }
 
-    private static bool NeedsAttention(RulePreview row) =>
-        row.State is ReviewState.Blocked or ReviewState.Conflict or ReviewState.Review;
+    private readonly HashSet<Guid> _differences = [];
+    private bool NeedsAttention(RulePreview row) =>
+        row.State is ReviewState.Blocked or ReviewState.Conflict or ReviewState.Review ||
+        Live && _differences.Contains(row.Id);
+
+    private bool IsReady(RulePreview row) => Live
+        ? _worker!.Protection?.Armed.Contains(row.Id) == true : row.State == ReviewState.Ready;
+
+    private void UpdateDifferences()
+    {
+        _differences.Clear();
+        if (!Live) return;
+        foreach (var entry in _worker!.Recent.DistinctBy(entry => entry.RuleId))
+            if (!entry.Success || entry.Matches != true) _differences.Add(entry.RuleId);
+    }
 
     private void SetRows(ReviewReport report)
     {
         AllFilter.Content = report.Rows.Count.ToString();
+        UpdateDifferences();
+        AttentionFilter.ToolTip = Live ? "配置问题和最近 60 次检查中仍有差异、未确认或失败的规则" : "已阻止、有冲突或需复核的规则";
         AttentionFilter.Content = report.Rows.Count(NeedsAttention).ToString();
-        ReadyFilter.Content = report.Rows.Count(row => row.State == ReviewState.Ready).ToString();
+        ReadyFilter.Content = report.Rows.Count(IsReady).ToString();
+        ReadyFilter.Tag = Live ? "保护中" : "配置就绪";
+        System.Windows.Automation.AutomationProperties.SetName(ReadyFilter, (string)ReadyFilter.Tag);
+        ReadyFilter.ToolTip = Live ? "已授权自动修复的规则" : "配置校验通过的规则，不代表已经运行";
         OffFilter.Content = report.Rows.Count(IsInactive).ToString();
         _report = report;
     }
@@ -134,14 +180,14 @@ public partial class MainWindow : Window
         else if (OffFilter.IsChecked == true)
             matches = matches.Where(IsInactive);
         else if (ReadyFilter.IsChecked == true)
-            matches = matches.Where(row => row.State == ReviewState.Ready);
+            matches = matches.Where(IsReady);
 
         var query = Search.Text.Trim();
         if (query.Length != 0)
         {
             bool Contains(string text) => text.Contains(query, StringComparison.OrdinalIgnoreCase);
             matches = matches.Where(row => Contains(row.Name) || Contains(row.Module) ||
-                Contains(row.StateLabel) || Contains(row.Target) || Contains(row.Action) ||
+                Contains(RuleLabel(row)) || Contains(row.StateLabel) || Contains(row.Target) || Contains(row.Action) ||
                 Contains(row.MoreTargets) || Contains(row.Reason) || Contains(row.Id.ToString()));
         }
 
@@ -149,7 +195,7 @@ public partial class MainWindow : Window
         Rules.ItemsSource = visible;
         ResultCount.Text = $"显示 {visible.Count} 条规则";
         EmptyResults.Visibility = visible.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        EmptyResults.Text = _report.Rows.Count == 0 ? "备份中没有规则。" : "没有匹配的规则，请更改搜索或筛选条件。";
+        EmptyResults.Text = _report.Rows.Count == 0 ? "还没有规则，点「添加规则」开始。" : "没有匹配的规则，请更改搜索或筛选条件。";
         if (visible.Count != 0)
         {
             Rules.SelectedIndex = 0;
@@ -232,7 +278,7 @@ public partial class MainWindow : Window
         ShowDetails(null);
         Search.Clear();
         Summary.Text = WarningText.Text = string.Empty;
-        Dismiss.IsEnabled = ResultsTab.IsEnabled = false;
+        Dismiss.IsEnabled = false;
         HomeTab.IsChecked = true;
         Status.Text = "已关闭当前预览。";
     }
@@ -309,10 +355,29 @@ public partial class MainWindow : Window
             e.Cancel = true;
             Hide();
         }
+        else if ((Editing || SettingsPage.HasChanges) && !Confirm("窗口中有未完成的操作。放弃未保存的修改并退出？"))
+        {
+            e.Cancel = true;
+            _exit = false;
+            Dispatcher.InvokeAsync(() =>
+            {
+                Reopen();
+                if (!Editing) SettingsTab.IsChecked = true;
+            });
+        }
     }
 
     private void OnPreviewKey(object sender, KeyEventArgs e)
     {
+        if (FormHost.Content is RuleForm form)
+        {
+            if (e.Key == Key.Escape && e.OriginalSource is not System.Windows.Controls.ComboBox { IsDropDownOpen: true })
+            {
+                form.Finished?.Invoke(false);
+                e.Handled = true;
+            }
+            return;
+        }
         if (_busy || Keyboard.Modifiers != ModifierKeys.Control)
             return;
         switch (e.Key)
@@ -320,6 +385,9 @@ public partial class MainWindow : Window
             case Key.K: OnCommands(sender, e); break;
             case Key.N: OnAdd(sender, e); break;
             case Key.O: OnOpenFile(this, e); break;
+            case Key.S when SettingsTab.IsChecked == true: SettingsPage.SaveSettings(); break;
+            case Key.F when ActivityTab.IsChecked == true: ActivityPage.Search(); break;
+            case Key.E when ActivityTab.IsChecked == true: ActivityPage.Export(); break;
             case Key.S when _report != null: OnSave(this, e); break;
             case Key.E when _report != null: OnExport(this, e); break;
             case Key.F when _report != null:
@@ -337,7 +405,11 @@ public partial class MainWindow : Window
         SetTheme(!_dark);
         _preferences = _preferences with { DarkMode = _dark };
         if (!IsLoaded) return;
-        try { _preferences.Save(); }
+        try
+        {
+            _preferences.Save();
+            SettingsPage.TrackSave(_preferences, theme: true);
+        }
         catch (Exception ex) { Status.Text = "本次主题已切换，无法保存设置   ·   " + ex.Message; }
     }
 

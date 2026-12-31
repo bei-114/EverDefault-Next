@@ -17,6 +17,76 @@ public sealed class RegistryMonitorTests
     private static string NewSubkey() => @"Software\EverDefault.Next.Tests." + Guid.NewGuid().ToString("N");
 
     [Fact]
+    public void DefaultAppInspectionChecksEffectiveChoiceForEveryDistinctWatchedTarget()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var rule = new DefaultAppRule
+        {
+            Extensions = ["PDF", ".pdf", ".private"], ProgId = "Private.Viewer",
+            ProgIdMap = new() { [".pdf"] = "Reader" }, Protocols = ["MAILTO:", "mailto"],
+            ProtocolProgId = "Private.Mail", Action = RuleAction.Restore
+        };
+        var targets = RegistryInspector.Targets(rule);
+        Assert.Equal(3, targets.Count);
+        Assert.EndsWith(@"\FileExts\.pdf\UserChoice", targets[0].Path.SubKey);
+        Assert.EndsWith(@"\UrlAssociations\mailto\UserChoice", targets[2].Path.SubKey);
+        var choices = new Dictionary<string, DefaultCatalog.Choice>
+        {
+            [".pdf"] = new("READER", "Reader"),
+            [".private"] = new("Private.Viewer", "Private.Viewer"),
+            ["mailto"] = new("Private.Mail", "Undecided")
+        };
+        Inspection Inspect() => RegistryInspector.CheckAssociations(targets, key => choices[key]);
+
+        var stale = Inspect();
+        Assert.True(stale.Success);
+        Assert.False(stale.Matches);
+        Assert.False(stale.Repaired);
+        Assert.Contains("仅观察", stale.Message);
+        Assert.Contains("1 项", stale.Message);
+        Assert.DoesNotContain("Private", stale.Message);
+        Assert.DoesNotContain("mailto", stale.Message);
+        choices["mailto"] = new(null, "Private.Mail");
+        Assert.False(Inspect().Matches);
+        choices["mailto"] = new("Other", "Other");
+        Assert.False(Inspect().Matches);
+        choices["mailto"] = new("Private.Mail", "private.mail");
+        Assert.True(Inspect().Matches);
+    }
+
+    [Fact]
+    public void PartialShellFailuresNeverReportAgreementOrExposeIdentifiers()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var targets = RegistryInspector.Targets(new DefaultAppRule
+        {
+            Extensions = [".example", ".denied", ".unknown"], ProgId = "Private"
+        });
+        var inspection = RegistryInspector.CheckAssociations(targets, key => key switch
+        {
+            ".denied" => throw new UnauthorizedAccessException("Private"),
+            ".unknown" => throw new System.Runtime.InteropServices.COMException("Private"),
+            _ => new("Private", "Other")
+        });
+        Assert.False(inspection.Success);
+        Assert.Null(inspection.Matches);
+        Assert.Contains("1 项有差异", inspection.Message);
+        Assert.Contains("1 项无读取权限", inspection.Message);
+        Assert.Contains("1 项查询失败", inspection.Message);
+        Assert.DoesNotContain("Private", inspection.Message);
+    }
+
+    [Fact]
+    public void InvalidFormatsPreventPartialSubscriptionsAndShellQueries()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        foreach (var invalid in new[] { @"..\bad", "C:file", "..txt", "a/b", ".bad\0", ".a|b", ".a b" })
+            Assert.Empty(RegistryInspector.Targets(new DefaultAppRule { Extensions = [".pdf", invalid], ProgId = "Reader" }));
+        foreach (var invalid in new[] { ".jpg", "1http", "scheme::", "x y", "mailto:user", "http://a" })
+            Assert.Empty(RegistryInspector.Targets(new DefaultAppRule { Protocols = ["https", invalid], ProtocolProgId = "Web" }));
+    }
+
+    [Fact]
     public void RejectsUnsupportedTargetsWithoutGuessingOrDisclosingDetails()
     {
         if (!OperatingSystem.IsWindows()) return;

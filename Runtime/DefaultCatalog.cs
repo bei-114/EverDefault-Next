@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.Principal;
 using System.Text;
 using EverDefault.Core.Model;
 
@@ -37,32 +38,78 @@ public static class DefaultCatalog
     [SupportedOSPlatform("windows")]
     public static DefaultScan ReadCurrent()
     {
-        const int user = 2; // AL_USER，不把系统回退程序误当成用户选择。
-        const int noAssociation = unchecked((int)0x80070483);
-        var registration = (IAssociations)new AssociationRegistration();
-        try
+        using var reader = new Reader();
+        return ScanCurrent(reader.Query, target =>
         {
-            return Scan(target =>
-            {
-                int hr = registration.QueryCurrentDefault(target, target.StartsWith('.') ? 0 : 1, user, out var id);
-                if (hr == noAssociation)
-                    return (null, null);
-                if (hr != 0)
-                    throw new COMException("无法读取默认应用。", hr);
+            // 友好名称查询只接受固定格式表中的扩展名和协议。
+            const uint noTruncate = 0x20, noFixups = 0x100, isProtocol = 0x1000, friendlyAppName = 4;
+            var flags = noTruncate | noFixups | (target.StartsWith('.') ? 0u : isProtocol);
+            var name = new StringBuilder(512);
+            var count = (uint)name.Capacity;
+            int result = AssocQueryStringW(flags, friendlyAppName, target, null, name, ref count);
+            return result == 0 ? name.ToString() : null;
+        });
+    }
 
-                // 友好名称查询只接受固定格式表中的扩展名和协议。
-                const uint noTruncate = 0x20, noFixups = 0x100, isProtocol = 0x1000, friendlyAppName = 4;
-                var flags = noTruncate | noFixups | (target.StartsWith('.') ? 0u : isProtocol);
-                var name = new StringBuilder(512);
-                var count = (uint)name.Capacity;
-                int result = AssocQueryStringW(flags, friendlyAppName, target, null, name, ref count);
-                return (id, result == 0 ? name.ToString() : null);
-            });
-        }
-        finally
+    internal readonly record struct Choice(string? Saved, string? Effective)
+    {
+        // 已卸载应用的旧选择可能仍然存在，Shell 却返回 Undecided。
+        public bool Confirmed => !string.IsNullOrWhiteSpace(Saved) &&
+            !Saved.Equals("Undecided", StringComparison.OrdinalIgnoreCase) &&
+            Saved.Equals(Effective, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static DefaultScan ScanCurrent(Func<string, Choice> query, Func<string, string?> friendlyName) =>
+        Scan(target =>
         {
-            Marshal.ReleaseComObject(registration);
+            var choice = query(target);
+            if (choice.Saved == null) return (null, null);
+            if (!choice.Confirmed) throw new InvalidDataException("无法确认用户选择仍在生效。");
+            return (choice.Saved, friendlyName(target));
+        });
+
+    internal delegate int CurrentDefault(string target, int type, int level, out string? progId);
+
+    internal static Choice QueryBoth(string target, CurrentDefault query)
+    {
+        const int user = 2, effective = 1; // AL_USER 和 AL_EFFECTIVE
+        int type = target.StartsWith('.') ? 0 : 1; // AT_FILEEXTENSION 或 AT_URLPROTOCOL
+        var saved = Read(user);
+        // 没有明确选择时，系统回退不能单独算作匹配。
+        return new(saved, saved == null ? null : Read(effective));
+
+        string? Read(int level)
+        {
+            int hr = query(target, type, level, out var id);
+            if (hr == unchecked((int)0x80070483)) return null; // ERROR_NO_ASSOCIATION
+            if (hr == unchecked((int)0x80070005)) throw new UnauthorizedAccessException();
+            if (hr != 0) throw new COMException("无法查询默认应用。", hr);
+            if (string.IsNullOrWhiteSpace(id) || !ValidId(id)) throw new InvalidDataException();
+            return id;
         }
+    }
+
+    // 为每批检查创建一个只读 COM 对象。查询和释放都留在创建它的线程。
+    [SupportedOSPlatform("windows")]
+    internal sealed class Reader : IDisposable
+    {
+        private readonly IAssociations _registration;
+
+        public Reader()
+        {
+            // 服务只查询进程自身的用户配置。禁止借助模拟身份或系统账户推断桌面选择。
+            using var impersonation = WindowsIdentity.GetCurrent(ifImpersonating: true);
+            using var identity = WindowsIdentity.GetCurrent();
+            if (impersonation != null || !identity.IsAuthenticated || identity.IsSystem ||
+                identity.User is not { } sid || sid.IsWellKnown(WellKnownSidType.LocalServiceSid) ||
+                sid.IsWellKnown(WellKnownSidType.NetworkServiceSid))
+                throw new UnauthorizedAccessException();
+            _registration = (IAssociations)new AssociationRegistration();
+        }
+
+        public Choice Query(string target) => QueryBoth(target, _registration.QueryCurrentDefault);
+
+        public void Dispose() => Marshal.ReleaseComObject(_registration);
     }
 
     public static DefaultScan Scan(Func<string, (string? ProgId, string? AppName)> query)
@@ -91,7 +138,7 @@ public static class DefaultCatalog
                     ? id : name.Trim();
                 items.Add(new(category, target, id, display));
             }
-            catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or IOException)
+            catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or IOException or InvalidDataException)
             {
                 unavailable++;
             }

@@ -21,7 +21,7 @@ public static class RegistryInspector
     private const int NotFound = 2, PathNotFound = 3;
     private static readonly UnicodeEncoding Utf16 = new(false, false, true);
 
-    internal sealed record Target(RegPath Path, string? ProgId = null);
+    internal sealed record Target(RegPath Path, string? ProgId = null, string? Association = null);
     private sealed record Value(string Kind, string Data);
 
     public static Inspection Check(RuleBase rule, IReadOnlyList<BaselineRecord> baselines)
@@ -58,31 +58,45 @@ public static class RegistryInspector
 
             if (rule is DefaultAppRule)
             {
-                int different = 0;
-                foreach (var target in targets)
-                {
-                    var value = Read(target.Path, "ProgId");
-                    if (value?.Kind != "String" ||
-                        !string.Equals(value.Data, target.ProgId, StringComparison.OrdinalIgnoreCase))
-                        different++;
-                }
-
-                return new(true, different == 0, different == 0
-                    ? $"已核对 {targets.Count} 项关联标识，均一致。"
-                    : $"{targets.Count} 项关联中有 {different} 项标识缺失或不同。");
+                // 注册表变动只触发复查。由 Windows 查询本账户的选择和实际生效结果。
+                using var reader = new DefaultCatalog.Reader();
+                return CheckAssociations(targets, reader.Query);
             }
 
             return CheckValues((CustomRegistryRule)rule, targets, baselines);
         }
-        catch (Win32Exception ex) when (ex.NativeErrorCode == 5)
+        catch (Exception ex) when (ex is Win32Exception { NativeErrorCode: 5 } or UnauthorizedAccessException)
         {
             return new(false, null, "没有读取目标的权限，无法判断是否一致。");
         }
-        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException
+        catch (Exception ex) when (ex is Win32Exception or IOException or COMException or InvalidCastException
             or InvalidDataException or DecoderFallbackException or System.Security.SecurityException)
         {
             return new(false, null, "未能完整读取目标，请稍后重试。");
         }
+    }
+
+    internal static Inspection CheckAssociations(IReadOnlyList<Target> targets, Func<string, DefaultCatalog.Choice> query)
+    {
+        if (targets.Count == 0) return new(true, null, "没有可观察的有效关联。");
+        int different = 0, unknown = 0, denied = 0;
+        foreach (var target in targets)
+        {
+            try
+            {
+                var choice = query(target.Association!);
+                if (!choice.Confirmed || !string.Equals(choice.Saved, target.ProgId, StringComparison.OrdinalIgnoreCase))
+                    different++;
+            }
+            catch (UnauthorizedAccessException) { denied++; }
+            catch (Exception ex) when (ex is COMException or InvalidDataException) { unknown++; }
+        }
+
+        if (unknown + denied > 0)
+            return new(false, null, $"仅观察。{different} 项有差异，{denied} 项无读取权限，{unknown} 项查询失败。");
+        return new(true, different == 0, different == 0
+            ? $"仅观察。{targets.Count} 项用户选择与实际生效应用均符合规则。"
+            : $"仅观察。{targets.Count} 项中有 {different} 项选择缺失、已失效或与规则不符，请检查 Windows 默认应用。");
     }
 
     private static Inspection CheckValues(CustomRegistryRule rule, IReadOnlyList<Target> targets,
@@ -148,21 +162,24 @@ public static class RegistryInspector
             foreach (var raw in app.Extensions ?? [])
             {
                 var ext = DefaultAppRule.NormalizeExtension(raw);
-                if (!ValidPart(ext) || ext == ".") return [];
+                if (!ValidPart(ext) || ext.Length < 2 || ext[1] == '.' || ext[^1] == '.' ||
+                    ext.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) ||
+                    ext.IndexOfAny([':', '=', '<', '>', '|', '"', '%']) >= 0) return [];
                 var subkey = $@"{extensions}\{ext}\UserChoice";
                 if (!seen.Add(subkey)) continue;
                 var progId = app.ProgIdMap != null && app.ProgIdMap.TryGetValue(ext, out var mapped)
                     && !string.IsNullOrWhiteSpace(mapped) ? mapped.Trim() : sharedId;
                 if (string.IsNullOrWhiteSpace(progId)) return [];
-                targets.Add(new(new RegPath(RegistryHiveRoot.CurrentUser, subkey), progId));
+                targets.Add(new(new RegPath(RegistryHiveRoot.CurrentUser, subkey), progId, ext));
             }
             foreach (var raw in app.Protocols ?? [])
             {
                 var protocol = DefaultAppRule.NormalizeProtocol(raw);
-                if (!ValidPart(protocol) || string.IsNullOrWhiteSpace(protocolId)) return [];
+                if (!ValidPart(protocol) || !Uri.CheckSchemeName(protocol) ||
+                    raw.Trim().EndsWith("::", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(protocolId)) return [];
                 var subkey = $@"{protocols}\{protocol}\UserChoice";
                 if (seen.Add(subkey))
-                    targets.Add(new(new RegPath(RegistryHiveRoot.CurrentUser, subkey), protocolId));
+                    targets.Add(new(new RegPath(RegistryHiveRoot.CurrentUser, subkey), protocolId, protocol));
             }
             return targets;
         }

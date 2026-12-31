@@ -7,12 +7,11 @@ public partial class MainWindow
 {
     private readonly DispatcherTimer _updateTimer = new() { Interval = TimeSpan.FromMinutes(5) };
     private CancellationTokenSource? _updateRequest;
-    private bool _settingsOpen;
 
     internal void StartDesktop(bool login)
     {
         ApplyPreferences(_preferences);
-        bool shortcut = login && _preferences.HideOnLogin && SettingsWindow.CanHideOnLogin();
+        bool shortcut = login && _preferences.HideOnLogin && SettingsView.CanHideOnLogin();
         if (!DesktopSession.StartInTray(login, _preferences, shortcut, _tray?.IsAvailable == true))
             Show();
         // A hidden login never starts a worker or grants repair permissions.
@@ -27,7 +26,8 @@ public partial class MainWindow
     private async Task CheckUpdatesAsync()
     {
         var start = DateTime.UtcNow;
-        if (_closed || _settingsOpen || _updateRequest != null || !_preferences.Updates.IsDue(start)) return;
+        if (_closed || (IsVisible && SettingsTab.IsChecked == true) ||
+            _updateRequest != null || !_preferences.Updates.IsDue(start)) return;
 
         using var request = new CancellationTokenSource();
         _updateRequest = request;
@@ -38,6 +38,7 @@ public partial class MainWindow
             var pending = NextPreferences.TryBeginUpdate(start);
             if (pending == null) return;
             _preferences = pending;
+            SettingsPage.TrackSave(pending);
             ReleaseResult? result = null;
             try { result = await ReleaseCheck.CheckAsync(NextPreferences.CurrentVersion, request.Token); }
             catch (Exception ex) when (ex is not OutOfMemoryException) { /* Persist the failure for backoff. */ }
@@ -45,6 +46,7 @@ public partial class MainWindow
             var saved = NextPreferences.FinishUpdate(start, DateTime.UtcNow, result, out bool notify);
             if (saved == null) return;
             _preferences = saved;
+            SettingsPage.TrackSave(saved);
             if (result == null) return;
             UpdateAvailable.Visibility = result.UpdateAvailable ? Visibility.Visible : Visibility.Collapsed;
             if (!result.UpdateAvailable) return;

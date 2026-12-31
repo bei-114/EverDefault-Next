@@ -5,27 +5,72 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 
 namespace EverDefault.Next.Desktop;
 
-public partial class SettingsWindow : Window
+public partial class SettingsView : UserControl
 {
     private LoginShortcut? _shortcut;
     private LoginKind _login;
-    private readonly NextPreferences _current;
+    private NextPreferences _current = new();
+    private bool _initialized;
     private ReleaseResult? _seen;
     private DateTime _seenUtc;
     private CancellationTokenSource? _check;
-    public NextPreferences? Result { get; private set; }
+    internal event Action<NextPreferences>? Saved;
 
-    public SettingsWindow(NextPreferences current, bool allowStartup = true)
+    public SettingsView()
     {
         InitializeComponent();
+        AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler(OnEdited));
+        AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler(OnEdited));
+        VersionLabel.Text += "  " + NextPreferences.CurrentVersion;
+    }
+
+    private UpdateCadence Cadence => Daily.IsChecked == true ? UpdateCadence.Daily :
+        Weekly.IsChecked == true ? UpdateCadence.Weekly :
+        Monthly.IsChecked == true ? UpdateCadence.Monthly : UpdateCadence.Off;
+
+    internal bool HasChanges => _initialized && ((Dark.IsChecked == true) != _current.DarkMode ||
+        (MinimizeToTray.IsChecked == true) != _current.CloseToTray ||
+        (Notifications.IsChecked == true) != _current.Notifications ||
+        Cadence != _current.Updates.Cadence ||
+        (_shortcut != null && ((Login.IsChecked == true) != (_login != LoginKind.None) ||
+            Login.IsChecked == true && (HideLogin.IsChecked == true) != (_login == LoginKind.Current && _current.HideOnLogin))));
+
+    private void OnEdited(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is CheckBox or RadioButton)
+            Feedback.Text = HasChanges ? "更改尚未保存。切换页面会保留草稿。" : "仅适用于当前 Windows 用户。";
+    }
+
+    internal void Leave()
+    {
+        if (_check == null) return;
+        _check.Cancel();
+        ReleaseStatus.Visibility = Visibility.Collapsed;
+    }
+
+    // The title bar and automatic updater also save preferences. Preserve the
+    // user's unsaved toggles while tracking our own writes to the revision.
+    internal void TrackSave(NextPreferences next, bool theme = false)
+    {
+        if (!_initialized) return;
+        _current = next;
+        if (theme) Dark.IsChecked = next.DarkMode;
+    }
+
+    internal void LoadSettings(NextPreferences current, bool allowStartup)
+    {
+        _initialized = true;
         _current = current;
+        _seen = null;
+        ReleaseStatus.Visibility = Visibility.Collapsed;
         Dark.IsChecked = current.DarkMode;
         MinimizeToTray.IsChecked = current.CloseToTray;
         Notifications.IsChecked = current.Notifications;
-        VersionLabel.Text += "  " + NextPreferences.CurrentVersion;
         (current.Updates.Cadence switch
         {
             UpdateCadence.Daily => Daily,
@@ -38,17 +83,14 @@ public partial class SettingsWindow : Window
         History.Text = state.FirstAttemptUtc == null ? "暂无定期检查记录。"
             : $"首次检查 {When(state.FirstAttemptUtc)}    ·    上次检查 {When(state.LastAttemptUtc)}\n上次成功 {When(state.LastSuccessUtc)}";
         if (state.Failures > 0) History.Text += $"    ·    连续失败 {state.Failures} 次";
-        if (current.DarkMode)
-            Resources.MergedDictionaries[0] = new ResourceDictionary
-            {
-                Source = new Uri("/EverDefault.Next;component/Themes/Dark.xaml", UriKind.Relative)
-            };
-        Closed += (_, _) => _check?.Cancel();
-        Loaded += (_, _) =>
-        {
-            CatalogTheme.Apply(this);
-            if (allowStartup) ReadLoginStatus();
-        };
+        if (allowStartup) ReadLoginStatus();
+        Feedback.Text = "仅适用于当前 Windows 用户。";
+    }
+
+    private void OnReset(object sender, RoutedEventArgs e)
+    {
+        Leave();
+        LoadSettings(IsLoaded ? NextPreferences.Load() : _current, IsLoaded);
     }
 
     public static bool CanHideOnLogin()
@@ -82,7 +124,9 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void OnSave(object sender, RoutedEventArgs e)
+    private void OnSave(object sender, RoutedEventArgs e) => SaveSettings();
+
+    internal void SaveSettings()
     {
         bool enable = Login.IsChecked == true;
         bool hide = _shortcut == null ? _current.HideOnLogin : enable && HideLogin.IsChecked == true;
@@ -97,15 +141,12 @@ public partial class SettingsWindow : Window
                     LoginKind.Legacy => "将当前用户的旧版快捷方式升级为可识别登录启动的快捷方式？",
                     _ => "更改登录时的窗口显示方式？"
                 }) + (hide ? "\n下次登录将仅显示托盘图标，可点击图标打开主窗口。" : "\n下次登录将显示主窗口。");
-            if (MessageBox.Show(this, message + "\n\n" + _shortcut!.Executable, "确认更改登录启动",
+            if (MessageBox.Show(Window.GetWindow(this), message + "\n\n" + _shortcut!.Executable, "确认更改登录启动",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
         }
 
-        var cadence = Daily.IsChecked == true ? UpdateCadence.Daily :
-            Weekly.IsChecked == true ? UpdateCadence.Weekly :
-            Monthly.IsChecked == true ? UpdateCadence.Monthly : UpdateCadence.Off;
-        var updates = _current.Updates.Configure(cadence, DateTime.UtcNow);
+        var updates = _current.Updates.Configure(Cadence, DateTime.UtcNow);
         if (_seen != null) updates = updates.Seen(_seenUtc, _seen);
         var next = _current with
         {
@@ -118,10 +159,11 @@ public partial class SettingsWindow : Window
         try { next.Save(); }
         catch (Exception)
         {
-            Feedback.Text = "保存失败。请重新打开设置并检查用户目录是否可写。";
+            Feedback.Text = "保存失败。请检查目录权限，或点「放弃修改」重新加载。";
             return;
         }
 
+        bool shortcutFailed = false;
         if (change)
         {
             try { _shortcut!.Apply(_login, enable); }
@@ -133,12 +175,15 @@ public partial class SettingsWindow : Window
                     try { next.Save(); }
                     catch (Exception) { next = NextPreferences.Load(); }
                 }
-                MessageBox.Show(this, "其他设置已保存。未能更改登录启动，请检查当前用户的启动文件夹。",
+                shortcutFailed = true;
+                MessageBox.Show(Window.GetWindow(this), "其他设置已保存。未能更改登录启动，请检查当前用户的启动文件夹。",
                     "登录启动设置失败", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
-        Result = next;
-        DialogResult = true;
+        Leave();
+        LoadSettings(next, IsLoaded);
+        Feedback.Text = shortcutFailed ? "其他设置已保存，登录启动未更改。" : "设置已保存。";
+        Saved?.Invoke(next);
     }
 
     private async void OnCheck(object sender, RoutedEventArgs e)

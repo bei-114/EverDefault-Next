@@ -1,6 +1,6 @@
 using System.IO;
 using EverDefault.Next.Desktop;
-using static EverDefault.Next.Desktop.SettingsWindow;
+using static EverDefault.Next.Desktop.SettingsView;
 
 namespace EverDefault.Next.Smoke;
 

@@ -1,6 +1,6 @@
 ; This is a separate, explicitly elevated installation. SCM must never run
 ; the copy under the desktop user's writable installation directory.
-#define VersionText "3.0.0-preview.5"
+#define VersionText "3.0.0-preview.6"
 #define ServiceFolder "EverDefault Next Service"
 #define ExeName "EverDefault.Next.exe"
 
@@ -8,7 +8,7 @@
 AppId={{89C99036-A534-4A1F-B6F0-5C300A1B837E}
 AppName={#ServiceFolder}
 AppVersion={#VersionText}
-VersionInfoVersion=3.0.0.5
+VersionInfoVersion=3.0.0.6
 VersionInfoTextVersion={#VersionText}
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible

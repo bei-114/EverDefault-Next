@@ -14,13 +14,15 @@ public static class Preview
         _ => OsFamily.Win11
     };
 
-    public static ReviewReport Analyze(PreviewData data, PauseView? live = null)
+    public static ReviewReport Analyze(PreviewData data, PauseView? live = null, OsFamily system = OsFamily.Unknown)
     {
         var now = DateTime.UtcNow;
-        var rows = PreviewEngine.Analyze(data, now, TargetOs(data), live);
+        var os = system != OsFamily.Unknown && data.Settings?.OsOverride is null or OsFamily.Unknown
+            ? system : TargetOs(data);
+        var rows = PreviewEngine.Analyze(data, now, os, live);
         var details = rows.Select((row, index) =>
             row with { MoreTargets = RulePreview.DescribeMore(data.Rules[index]) }).ToArray();
-        return new ReviewReport(data, details, now);
+        return new ReviewReport(data, details, now) { AnalyzedSystem = os };
     }
 
     public static ReviewReport Demo()

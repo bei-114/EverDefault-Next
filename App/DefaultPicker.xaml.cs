@@ -6,7 +6,7 @@ using EverDefault.Core.Model;
 
 namespace EverDefault.Next.Desktop;
 
-public partial class AdoptDefaultsWindow : Window
+public partial class DefaultPicker : RuleForm
 {
     private sealed class Choice(DefaultAssociation item, bool selected, Action changed) : INotifyPropertyChanged
     {
@@ -34,13 +34,18 @@ public partial class AdoptDefaultsWindow : Window
     private Choice[] _visible = [];
     private bool _busy;
 
-    public AdoptDefaultsWindow() => InitializeComponent();
+    public DefaultPicker() => InitializeComponent();
+
+    internal DefaultPicker(DefaultScan scan) : this()
+    {
+        ShowScan(scan, new Dictionary<string, string>());
+        Filter();
+    }
 
     public IReadOnlyList<DefaultAppRule> SelectedRules { get; private set; } = [];
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        CatalogTheme.Apply(this);
         Search.Focus();
         await RefreshAsync();
     }
@@ -59,12 +64,7 @@ public partial class AdoptDefaultsWindow : Window
         {
             var scan = await Task.Run(DefaultCatalog.ReadCurrent);
             if (!IsLoaded) return;
-            _items = scan.Items.Select(item => new Choice(item,
-                prior.TryGetValue(item.Target, out var id) &&
-                string.Equals(id, item.ProgId, StringComparison.OrdinalIgnoreCase), UpdateSelection)).ToArray();
-            Status.Text = $"另有 {scan.Missing} 项未指定、{scan.Unavailable} 项无法读取。";
-            if (_items.Count(c => c.Selected) < prior.Count)
-                Status.Text += "已取消勾选发生变化或无法确认的关联。";
+            ShowScan(scan, prior);
         }
         catch (Exception ex) when (ex is COMException or InvalidCastException or UnauthorizedAccessException
             or PlatformNotSupportedException or TypeLoadException or DllNotFoundException)
@@ -78,6 +78,16 @@ public partial class AdoptDefaultsWindow : Window
             RefreshButton.IsEnabled = Groups.IsEnabled = true;
             Filter();
         }
+    }
+
+    private void ShowScan(DefaultScan scan, IReadOnlyDictionary<string, string> prior)
+    {
+        _items = scan.Items.Select(item => new Choice(item,
+            prior.TryGetValue(item.Target, out var id) &&
+            string.Equals(id, item.ProgId, StringComparison.OrdinalIgnoreCase), UpdateSelection)).ToArray();
+        Status.Text = $"另有 {scan.Missing} 项未指定、{scan.Unavailable} 项无法确认或已失效。";
+        if (_items.Count(c => c.Selected) < prior.Count)
+            Status.Text += "已取消勾选发生变化或无法确认的关联。";
     }
 
     private void OnFilter(object sender, RoutedEventArgs e)
@@ -139,15 +149,17 @@ public partial class AdoptDefaultsWindow : Window
         }
     }
 
+    public bool ObserveAfterSave { get; private set; }
+
     private void OnAccept(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
+        ObserveAfterSave = sender == Accept;
         SelectedRules = DefaultCatalog.CreateRules(_items.Where(c => c.Selected).Select(c => c.Item));
         if (SelectedRules.Count > 0)
-            DialogResult = true;
+            AcceptForm();
     }
 
-    private void OnClose(object sender, RoutedEventArgs e) => Close();
 }
 
 internal static class CatalogTheme

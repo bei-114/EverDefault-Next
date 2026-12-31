@@ -11,6 +11,8 @@ public partial class MainWindow
 {
     // Only assigned after a verified load. A JSON document cannot name a parent archive.
     private string? _editionVersion;
+    private static ReviewReport LocalReport(PreviewData data, PauseView? pause = null) =>
+        Preview.Analyze(data, pause, new WindowsEnvironment().SystemVersion);
 
     // Live pause deadlines belong to the worker. Keep the underlying archived
     // model untouched so editing or exporting it cannot persist transient state.
@@ -20,21 +22,33 @@ public partial class MainWindow
         var active = id == current?.Version;
         if (active == (_protectionVersion != null) && (!active ||
             (old?.Revision == current!.Revision && old?.Paused == current.Paused &&
-             old?.RulePauses?.Count == current.RulePauses?.Count))) return;
+             old?.RulePauses?.Count == current.RulePauses?.Count)))
+        {
+            if (active && old?.Checks != current!.Checks)
+            {
+                var previous = _differences.ToArray();
+                UpdateDifferences();
+                if (!_differences.SetEquals(previous))
+                {
+                    AttentionFilter.Content = _report.Rows.Count(NeedsAttention).ToString();
+                    if (AttentionFilter.IsChecked == true) RefreshList();
+                }
+            }
+            return;
+        }
         _protectionVersion = active ? id : null;
         var view = active && current!.RulePauses is { } paused
             ? new PauseView(current.Paused, current.PauseUntilUtc, paused) : null;
-        var next = Preview.Analyze(_report.Data, view);
+        var next = LocalReport(_report.Data, view);
         var selected = SelectedRule?.Id;
         SetRows(next);
+        SetLibraryAction();
         RefreshList();
         if (selected != null && Rules.Items.OfType<RulePreview>().FirstOrDefault(r => r.Id == selected) is { } item)
         {
             Rules.SelectedItem = item;
             Rules.ScrollIntoView(item);
         }
-        Summary.Text = (active ? "活动版本   ·   " : "") + EditionName(id) + "   ·   " + next.TargetSystem;
-        UseLibrary.Content = active ? "后台与保护" : "前往启用";
     }
     private bool Live => _protectionVersion != null && _protectionVersion == _worker?.Version;
     private RuleBase? SelectedRule => Rules.SelectedItem is RulePreview row ? SourceRule(row.Id) : null;
@@ -56,7 +70,7 @@ public partial class MainWindow
             RuleModeHint.Text = $"已暂停，将于 {end.ToLocalTime():MM-dd HH:mm:ss} 恢复观察。";
     }
 
-    private void ShowEdition(string id, ReviewReport report)
+    internal void ShowEdition(string id, ReviewReport report)
     {
         if (id == _worker?.Version)
         {
@@ -65,13 +79,13 @@ public partial class MainWindow
         }
         ShowReport(report);
         _editionVersion = id;
-        Summary.Text = $"{EditionName(id)}   ·   {report.TargetSystem}";
-        UseLibrary.Content = "前往启用";
-        Status.Text = "本机版本   ·   可编辑或前往「后台与保护」选择启用。";
+        SetLibraryAction();
+        ShowDetails(Rules.SelectedItem as RulePreview);
+        Status.Text = "已保存到本机。启用观察或确认单条保护后生效。";
     }
 
     private Task OpenEdition(string id) => RunAsync("正在核对版本…",
-        () => Preview.Analyze(_archive.Load(id)), report => ShowEdition(id, report));
+        () => LocalReport(_archive.Load(id)), report => ShowEdition(id, report));
 
     private async void OnLatest(object sender, RoutedEventArgs args)
     {
@@ -79,12 +93,17 @@ public partial class MainWindow
         {
             var editions = _archive.Versions();
             var id = editions.FirstOrDefault();
-            return (editions, id, report: id == null ? null : Preview.Analyze(_archive.Load(id)));
+            return (editions, id, report: id == null ? null : LocalReport(_archive.Load(id)));
         }, result =>
         {
             UpdateVersions(result.editions, result.id);
             if (result.id != null) ShowEdition(result.id, result.report!);
-            else Status.Text = "还没有已保存的版本。请先新建规则库或打开备份。";
+            else
+            {
+                ShowReport(LocalReport(RuleBook.New()));
+                UseLibrary.IsEnabled = false;
+                Status.Text = "还没有规则。选择「添加规则」开始，也可以从「更多」选择默认应用。";
+            }
         });
     }
 
@@ -100,36 +119,71 @@ public partial class MainWindow
         }
     }
 
-    private async Task SaveEdit(Func<PreviewData, PreviewData> edit, Guid? select = null, bool fresh = false)
+    private async Task SaveEdit(Func<PreviewData, PreviewData> edit, Guid? select = null,
+        bool home = false, WorkerAction? run = null)
     {
-        var parent = fresh ? null : _editionVersion;
-        var source = fresh ? RuleBook.New() : _report?.Data ?? RuleBook.New();
-        if (parent == null && !Confirm($"将规则、设置和可用的基线作为新版本明文保存在本机？\n\n" +
-            $"{WindowsEnvironment.Root}\n\n保存后可检查规则，再自行决定是否启用。")) return;
+        var parent = _editionVersion;
+        // Home never silently starts over on the second addition. Keep working on
+        // the open library, or continue from the newest verified version on disk.
+        var source = home && parent == null ? null : _report?.Data;
+        if (parent == null && !Confirm($"将规则、设置和可用的基线明文保存在本机？\n\n" +
+            $"{WindowsEnvironment.Root}\n\n" + (home ? "如有已保存的规则，将追加至最近的版本。" : "保留历史版本，可随时回看。"))) return;
 
-        await RunAsync("正在保存并校验新版本…", () =>
+        string? saved = null;
+        await RunAsync("正在保存并校验规则…", () =>
         {
-            var data = edit(source);
-            var id = new EditionWriter(WindowsEnvironment.Root).Save(data, parent);
-            return (id, report: Preview.Analyze(_archive.Load(id)), editions: _archive.Versions());
+            var basis = parent ?? (home ? _archive.Versions().FirstOrDefault() : null);
+            var data = edit(source ?? (basis != null ? _archive.Load(basis) : RuleBook.New()));
+            var id = new EditionWriter(WindowsEnvironment.Root).Save(data, basis);
+            return (id, report: LocalReport(_archive.Load(id)), editions: _archive.Versions());
         }, result =>
         {
             UpdateVersions(result.editions, result.id);
             ShowEdition(result.id, result.report);
             if (select is Guid id) SelectRule(id);
-            Status.Text = "已保存新版本   ·   当前后台未改变。选择「前往启用」切换到此版本。";
+            Status.Text = "已保存。当前后台未改变，可在这里启用观察或保护。";
+            saved = result.id;
         });
+        if (saved == null || saved != _editionVersion || run == null ||
+            select != null && SelectedRule?.Id != select) return;
+        if (SelectedRule is CustomRegistryRule { MatchType: ValueMatchType.AnyChange } preference &&
+            !_report!.Data.Baselines.Any(b => b.RuleId == preference.Id) &&
+            run != WorkerAction.Check)
+        {
+            await CaptureForRule(preference, run);
+            return;
+        }
+        if (Rules.SelectedItem is not RulePreview { State: ReviewState.Ready or ReviewState.Review })
+        {
+            Status.Text = "已保存。所选规则尚未就绪，请先处理详情中的提示。";
+            return;
+        }
+        if (run == WorkerAction.Check) await ObserveLibrary();
+        else await RequestProtection(run == WorkerAction.RepairOnce);
+    }
+
+    private string StartNotice(WorkerStatus? state)
+    {
+        var switching = state?.Version != null && state.Version != _editionVersion;
+        return (state == null ? "自动启动用户后台，关闭窗口后继续运行，可能先恢复上次的观察。\n" : "") +
+            (switching ? "将替换正在运行的规则，取消原有修复授权，保留撤销记录。\n" : "") +
+            (!Live ? $"启用当前库的 {_report!.Rows.Count} 条规则，按各自状态检查。其他规则不会获得写入权限。\n" : "");
+    }
+
+    private async Task ObserveLibrary()
+    {
+        if (_editionVersion is not string version || !UseLibrary.IsEnabled) return;
+        var state = _worker;
+        if (!Live && !Confirm(StartNotice(state) +
+            "将记录检查进度和近期变化。默认应用只检测变化，需在 Windows 设置中改回。\n\n启用观察并立即检查？")) return;
+        await LaunchRuleAsync(state, version, WorkerAction.Check);
     }
 
     private async void OnUseLibrary(object sender, RoutedEventArgs args)
     {
-        if (_editionVersion == null)
-        {
-            await SaveEdit(data => data);
-            return;
-        }
-        Versions.SelectedItem = Versions.Items.OfType<Edition>().FirstOrDefault(item => item.Id == _editionVersion);
-        RuntimeTab.IsChecked = true;
+        if (_editionVersion == null) await SaveEdit(data => data);
+        else if (Live && _worker!.Paused) CommandWorker(PauseWorker, args);
+        else await ObserveLibrary();
     }
 
     private void OnLibraryMenu(object sender, RoutedEventArgs args)
@@ -149,26 +203,33 @@ public partial class MainWindow
         await SaveEdit(data => RuleBook.Pause(data, null, data.Settings?.PauseUntilUtc > DateTime.UtcNow ? null : DateTime.UtcNow.AddHours(1)));
 
     private async void OnAdd(object sender, RoutedEventArgs args) => await Edit(null, HomeTab.IsChecked == true);
+    private async void AddPreference(object sender, RoutedEventArgs args) => await Edit(null, true, preference: true);
     private async void OnEdit(object sender, RoutedEventArgs args)
     {
         if (SelectedRule is { } rule) await Edit(rule, false);
     }
 
-    private async Task Edit(RuleBase? source, bool fresh)
+    private async Task Edit(RuleBase? source, bool home, bool preference = false)
     {
         try
         {
-            var editor = new RuleEditorWindow(source) { Owner = this };
-            if (editor.ShowDialog() == true && editor.Result is { } result)
-                await SaveEdit(data => RuleBook.Put(data, result), result.Id, fresh);
+            var editor = new RuleEditor(source, preference);
+            if (await PresentForm(editor) && editor.Result is { } result)
+            {
+                WorkerAction? run = !editor.RunAfterSave ? null :
+                    result is CustomRegistryRule { Action: RuleAction.Restore, OnMismatch: RuleAction.Restore }
+                    ? result.Mode == RuleMode.Manual ? WorkerAction.RepairOnce : WorkerAction.Protect
+                    : WorkerAction.Check;
+                await SaveEdit(data => RuleBook.Put(data, result), result.Id, home, run);
+            }
         }
         catch (Exception e) { MessageBox.Show(this, e.Message, "暂时无法编辑规则"); }
     }
 
     private async void OnAdopt(object sender, RoutedEventArgs args)
     {
-        var wizard = new AdoptDefaultsWindow { Owner = this };
-        if (wizard.ShowDialog() == true) await AddGroup(wizard.SelectedRules);
+        var wizard = new DefaultPicker();
+        if (await PresentForm(wizard)) await AddGroup(wizard.SelectedRules, wizard.ObserveAfterSave);
     }
 
     private async void OnExplorer(object sender, RoutedEventArgs args)
@@ -177,11 +238,11 @@ public partial class MainWindow
         if (wizard.ShowDialog() == true) await AddGroup(wizard.SelectedRules);
     }
 
-    private async Task AddGroup(IReadOnlyList<RuleBase> rules)
+    private async Task AddGroup(IReadOnlyList<RuleBase> rules, bool observe = false)
     {
         if (rules.Count != 0)
             await SaveEdit(data => RuleBook.Merge(data, RuleBook.New() with { Rules = rules }),
-                rules[0].Id, HomeTab.IsChecked == true);
+                rules[0].Id, HomeTab.IsChecked == true, observe ? WorkerAction.Check : null);
     }
 
     private async void OnToggle(object sender, RoutedEventArgs args)
@@ -221,7 +282,11 @@ public partial class MainWindow
 
     private async void OnBaseline(object sender, RoutedEventArgs args)
     {
-        if (SelectedRule is not CustomRegistryRule rule) return;
+        if (SelectedRule is CustomRegistryRule rule) await CaptureForRule(rule, null);
+    }
+
+    private async Task CaptureForRule(CustomRegistryRule rule, WorkerAction? run)
+    {
         try
         {
             var targets = BaselineCapture.Targets(rule);
@@ -230,7 +295,7 @@ public partial class MainWindow
                 targets.Select(t => $"HKCU\\{t.SubKey}  ·  {t.Name}"))) return;
             await SaveEdit(data => BaselineCapture.Capture(data, rule.Id,
                 new WindowsEnvironment().Values ?? throw new InvalidOperationException("请使用普通用户桌面端采集基线。"),
-                DateTime.UtcNow), rule.Id);
+                DateTime.UtcNow), rule.Id, run: run);
         }
         catch (InvalidDataException ex) { MessageBox.Show(this, ex.Message, "无法采集"); }
     }

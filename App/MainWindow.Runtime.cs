@@ -220,39 +220,83 @@ public partial class MainWindow
         await StartBackgroundAsync();
     }
 
+    private static (Process child, WorkerStatus state) ConnectBackground()
+    {
+        var app = Path.Combine(AppContext.BaseDirectory, "EverDefault.Next.exe");
+        var child = Process.Start(new ProcessStartInfo(app, "--worker")
+        {
+            UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
+        }) ?? throw new IOException("无法启动后台。");
+        try
+        {
+            for (int i = 0; i < 12; i++)
+            {
+                try { return (child, state: Send(new(WorkerAction.Status)).GetAwaiter().GetResult()); }
+                catch (Exception ex) when (ex is TimeoutException or IOException or OperationCanceledException)
+                {
+                    if (child.HasExited) break;
+                    Thread.Sleep(100);
+                }
+            }
+            throw new IOException("后台启动超时。可稍后刷新查看连接状态。");
+        }
+        catch { child.Dispose(); throw; }
+    }
+
+    private void TrackChild(Process child)
+    {
+        if (child.HasExited) { child.Dispose(); return; }
+        _child?.Dispose();
+        _child = child;
+        _child.Exited += OnWorkerExit;
+        _child.EnableRaisingEvents = true;
+    }
+
     private async Task StartBackgroundAsync()
     {
         _epoch++;
-        await RunAsync("正在启动观察进程…", () =>
+        await RunAsync("正在启动观察进程…", ConnectBackground, result =>
         {
-            var app = Path.Combine(AppContext.BaseDirectory, "EverDefault.Next.exe");
-            var child = Process.Start(new ProcessStartInfo(app, "--worker")
-            {
-                UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
-            }) ?? throw new IOException("无法启动后台。");
-            try
-            {
-                for (int i = 0; i < 12; i++)
-                {
-                    try { return (child, state: Send(new(WorkerAction.Status)).GetAwaiter().GetResult()); }
-                    catch (Exception ex) when (ex is TimeoutException or IOException or OperationCanceledException)
-                    {
-                        if (child.HasExited) break;
-                        Thread.Sleep(100);
-                    }
-                }
-                throw new IOException("后台启动超时。可稍后刷新查看连接状态。");
-            }
-            catch { child.Dispose(); throw; }
-        }, result =>
-        {
-            _child?.Dispose();
-            _child = result.child;
+            TrackChild(result.child);
             Display(result.state);
             Status.Text = "后台已连接。";
-            _child.Exited += OnWorkerExit;
-            _child.EnableRaisingEvents = true;
         });
+    }
+
+    // Keep the whole request in one busy scope. Even a failed grant may have
+    // started read-only observation, so always query the actual state afterwards.
+    private async Task LaunchRuleAsync(WorkerStatus? expected, string version, WorkerAction action, Guid id = default)
+    {
+        if (_busy || version != _editionVersion || expected?.Revision != _worker?.Revision)
+        {
+            Status.Text = "后台状态已变化，请核对规则后重试。";
+            return;
+        }
+        _epoch++;
+        Process? started = null;
+        await RunAsync("正在连接后台并核对规则…", () =>
+        {
+            if (new WindowsEnvironment().LegacyRunning)
+                throw new InvalidOperationException("2.x 后台仍在运行。规则已保存，尚未切换。请先在旧版中停止后台。");
+            return RuleLaunch.Execute(expected, version, action, id, () =>
+            {
+                var connection = ConnectBackground();
+                started = connection.child;
+                return connection.state;
+            }, request => Send(request).GetAwaiter().GetResult());
+        }, result =>
+        {
+            Display(result);
+            Status.Text = action == WorkerAction.Check
+                ? "观察已启用，检查已排队。结果会在规则详情中更新。"
+                : result.Protection?.Message ?? "后台已确认。";
+        });
+        if (started != null)
+        {
+            _attempts = 0;
+            TrackChild(started);
+        }
+        await PollAsync();
     }
 
     private void OnWorkerExit(object? sender, EventArgs args)
@@ -263,9 +307,8 @@ public partial class MainWindow
             var failed = _child.ExitCode != 0;
             _child.Dispose();
             _child = null;
-            if (!failed) { Display(null); return; }
             await PollAsync();
-            if (_closed || _worker != null || _attempts >= 3) return;
+            if (!failed || _closed || _worker != null || _attempts >= 3) return;
             Status.Text = "后台意外退出，正在尝试恢复…";
             await Task.Delay(TimeSpan.FromSeconds(1 << _attempts++));
             if (!_closed && !_busy && _worker == null && _child == null)

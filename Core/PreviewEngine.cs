@@ -145,7 +145,7 @@ public static class PreviewEngine
                 conflicts.AddApp(row, $"链接协议 {protocol}", protocolId);
         }
 
-        var action = string.IsNullOrWhiteSpace(rule.AppName) ? "恢复默认应用" : $"恢复为 {rule.AppName.Trim()}";
+        var action = string.IsNullOrWhiteSpace(rule.AppName) ? "仅观察默认应用" : $"仅观察默认应用 · {rule.AppName.Trim()}";
         var targets = Summary(examples, count);
         if (count == 0 || missing)
             return new(module, targets, action, ReviewState.Blocked, "请为每个扩展名或协议指定应用标识。");
@@ -153,7 +153,7 @@ public static class PreviewEngine
             return new(module, targets, "观察默认应用变化", ReviewState.Ready, "只对比当前关联。需要调整时请前往 Windows 默认应用设置。");
         if (rule.Action != RuleAction.Restore)
             return new(module, targets, "核对默认应用操作", ReviewState.Review, "操作与默认应用的恢复用途不一致，请人工核对。");
-        return new(module, targets, action, ReviewState.Ready, "文件中已指定关联目标，未检查应用是否安装或当前关联。");
+        return new(module, targets, action, ReviewState.Ready, "原规则要求还原。Next 仅观察，需在 Windows 设置中手动选择默认应用。");
     }
 
     private static Detail InspectNamespace(NameSpaceRule rule)

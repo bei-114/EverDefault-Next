@@ -39,7 +39,7 @@ public partial class MainWindow
     private async void OpenActiveRules(object sender, RoutedEventArgs args)
     {
         if (_worker?.Version is not string version) return;
-        await RunAsync("正在校验活动版本…", () => Preview.Analyze(_archive.Load(version)), report =>
+        await RunAsync("正在校验活动版本…", () => LocalReport(_archive.Load(version)), report =>
             ShowActiveReport(version, report));
     }
 
@@ -61,30 +61,52 @@ public partial class MainWindow
     private void ShowProtectionDetail(RulePreview? row)
     {
         ProtectionDetail.Visibility = Visibility.Collapsed;
-        if (row == null || _protectionVersion == null || SourceRule(row.Id) is not { } rule) return;
+        if (row == null || SourceRule(row.Id) is not { } rule) return;
+        RuleStatus.Text = RuleLabel(row);
+        var recent = Live ? _worker!.Recent.FirstOrDefault(entry => entry.RuleId == rule.Id) : null;
+        LastCheck.Visibility = recent == null ? Visibility.Collapsed : Visibility.Visible;
+        LastCheck.Text = recent == null ? "" : $"{recent.CheckedUtc.ToLocalTime():MM-dd HH:mm:ss}  ·  " +
+            (!recent.Success ? "检查失败" : recent.Repaired ? "已修复" :
+                recent.Matches switch { true => "一致", false => "发现差异", null => "需复核" }) + "  ·  " + recent.Message;
+        LastCheck.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
+            recent != null && (!recent.Success || recent.Matches != true) ? "WarningBrush" : "TextSecondaryBrush");
+        RuleReason.Text = row.State != ReviewState.Ready ? row.Reason : rule switch
+        {
+            DefaultAppRule => "仅观察默认应用。发生变化后，需要在 Windows 设置中手动改回。",
+            NameSpaceRule => "仅观察资源管理器入口。手动移除与恢复请使用主页的入口管理。",
+            _ when rule.Mode == RuleMode.Manual => "手动规则仅在请求时检查，不能持续保护。",
+            _ when rule.Mode == RuleMode.Schedule => $"每 {Math.Max(5, rule.IntervalSeconds)} 秒检查一次。",
+            _ => Live ? "实时检查应用偏好。" : "启用后实时检查应用偏好。"
+        };
+        if (_editionVersion == null) return;
+
         ProtectionDetail.Visibility = Visibility.Visible;
         DefaultApps.Visibility = rule is DefaultAppRule ? Visibility.Visible : Visibility.Collapsed;
-        ProtectRule.Visibility = RepairRule.Visibility = rule is CustomRegistryRule
-            ? Visibility.Visible : Visibility.Collapsed;
+        bool restore = rule is CustomRegistryRule { Action: RuleAction.Restore, OnMismatch: RuleAction.Restore };
+        ProtectRule.Visibility = restore && rule.Mode != RuleMode.Manual ? Visibility.Visible : Visibility.Collapsed;
+        RepairRule.Visibility = restore ? Visibility.Visible : Visibility.Collapsed;
         var state = _worker?.Protection;
-        var armed = state?.Armed.Contains(rule.Id) == true;
+        var armed = Live && state?.Armed.Contains(rule.Id) == true;
         ProtectRule.Content = armed ? "保护中" : "启用保护";
-        var plan = Offer(rule);
         var reason = rule switch
         {
-            DefaultAppRule => "请在 Windows 设置中选择默认应用，返回后台页面后点击“立即检查”。",
-            NameSpaceRule => "后台只观察入口。要手动移除或恢复当前用户的普通入口，请从主页打开入口管理。",
-            _ when _worker?.Version != _protectionVersion => "活动版本已变化，请从后台重新打开。",
-            _ when _worker.Paused || ItemPaused(rule) || row.State is ReviewState.Conflict or
-                ReviewState.Blocked or ReviewState.Disabled => "请先处理暂停、停用或冲突状态，再重新检查。",
-            _ when state is not { Available: true } => "当前后台无法写入，请检查权限和撤销记录。",
-            _ when state.JournalVersion != null && state.JournalVersion != _protectionVersion =>
-                "请先处理另一版本的撤销记录。",
-            _ => plan.Rejection
+            DefaultAppRule => Live ? "改完后点击上方「立即检查」。" : "点击上方「启用观察」即可开始。",
+            NameSpaceRule => Live ? "" : "点击上方「启用观察」即可开始。",
+            _ when !restore => "当前只记录变化。要恢复普通偏好，点「编辑」选择还原并确认目标。",
+            _ when row.State is ReviewState.Paused or ReviewState.Conflict or ReviewState.Blocked or ReviewState.Disabled
+                => "请先处理上方提示，再启用保护。",
+            _ when state is { JournalFault: true } => "无法核对撤销记录，请检查后台状态。",
+            _ when _worker != null && state is not { Available: true } => "服务或管理员进程仅可观察。请使用普通用户后台。",
+            _ when state?.JournalVersion != null && state.JournalVersion != _editionVersion =>
+                "在「后台与保护」中撤销或保留另一版本的修复后，才能继续。",
+            _ when rule is CustomRegistryRule { MatchType: ValueMatchType.AnyChange } &&
+                !_report!.Data.Baselines.Any(b => b.RuleId == rule.Id) => "请先采集当前偏好作为基线。",
+            _ => Offer(rule).Rejection
         };
-        RuleProtectionInfo.Text = reason ?? (armed ? "已授权。可到后台页面关闭保护或撤销修复。" :
-            rule.Mode == RuleMode.Manual ? "手动规则支持单次修复。" :
-            $"{plan.Values.Count} 个目标。写入前会保留原值，关闭窗口后保护仍会继续。");
+        RuleProtectionInfo.Text = reason ?? (armed ? "已授权自动还原。暂停、换版本或重启后台会结束授权。" :
+            rule.Mode == RuleMode.Manual ? "确认目标后修复一次。" :
+            Live ? "还未授权写入。确认下方操作后才能自动还原。" :
+            "确认目标后自动连接后台，启用这条规则的保护。");
         ProtectRule.IsEnabled = reason == null && rule.Mode != RuleMode.Manual && !armed;
         RepairRule.IsEnabled = reason == null;
     }
@@ -98,22 +120,29 @@ public partial class MainWindow
         ? $"{value.Kind}   {JsonSerializer.Serialize(value.Data, DisplayOptions)}"
         : "移除该命名值（原记录明确为不存在）";
 
-    private async void OnProtectRule(object sender, RoutedEventArgs args)
+    private async void OnProtectRule(object sender, RoutedEventArgs args) =>
+        await RequestProtection(sender == RepairRule);
+
+    private async Task RequestProtection(bool once)
     {
-        if (_busy || Rules.SelectedItem is not RulePreview selected || _worker is not { Version: { } version } state ||
-            version != _protectionVersion || SourceRule(selected.Id) is not { } rule) return;
+        if (_busy || Rules.SelectedItem is not RulePreview selected || _editionVersion is not string version ||
+            SourceRule(selected.Id) is not CustomRegistryRule rule) return;
+        var state = _worker;
+        if (!(once ? RepairRule : ProtectRule).IsEnabled)
+        {
+            Status.Text = "未授权修复。请查看当前规则的提示。";
+            return;
+        }
         var plan = Offer(rule);
         if (plan.Rejection != null || plan.Values.Count == 0) return;
 
-        var once = sender == RepairRule;
         var title = once ? "确认修复一次" : "确认启用主动保护";
         var timing = once ? "现在检查并修复一次。" : rule.Mode == RuleMode.Monitor
             ? "现在修复，并在检测到变化时自动修复。" : $"按 {Math.Max(rule.IntervalSeconds, 5)} 秒周期检查并修复。";
         var details = plan.Values.Select(v => $"HKCU\\{v.Target.SubKey}  ·  {v.Target.Name}\n{Describe(v.Desired)}");
-        if (!ReviewChanges(title, timing + "仅在信任来源并确认下列目标与内容后继续。" +
+        if (!ReviewChanges(title, StartNotice(state) + timing + "仅在信任来源并确认下列目标与内容后继续。" +
                 "原值会明文保存在本机，多个值可能只完成部分修复。", details)) return;
-        await SendProtection(new(once ? WorkerAction.RepairOnce : WorkerAction.Protect,
-            state.Revision, version, RuleId: rule.Id));
+        await LaunchRuleAsync(state, version, once ? WorkerAction.RepairOnce : WorkerAction.Protect, rule.Id);
     }
 
     private async void ResolveRepairs(object sender, RoutedEventArgs args)

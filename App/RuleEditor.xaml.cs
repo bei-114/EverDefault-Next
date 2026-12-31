@@ -6,17 +6,19 @@ using EverDefault.Registry.Access;
 
 namespace EverDefault.Next.Desktop;
 
-public partial class RuleEditorWindow : Window
+public partial class RuleEditor : RuleForm
 {
     private readonly RuleDraft _draft;
     public RuleBase? Result { get; private set; }
+    public bool RunAfterSave { get; private set; }
 
-    public RuleEditorWindow(RuleBase? source = null)
+    public RuleEditor(RuleBase? source = null, bool preference = false)
     {
         _draft = new RuleDraft(source);
         InitializeComponent();
+        ValueNames.ItemsSource = ProtectionPolicy.AllowedNames;
         DataContext = _draft;
-        Title = source == null ? "新建规则" : "编辑规则";
+        FormTitle.Text = source == null ? "新建规则" : "编辑规则";
         bool advanced = _draft.LegacyConditions || _draft.Priority != "0" ||
             _draft.MinOs != OsFamily.Win7 || _draft.MaxOs != OsFamily.Win11 ||
             _draft.Mappings.Length > 0 || _draft.AppName.Length > 0 || _draft.AppPath.Length > 0;
@@ -62,9 +64,23 @@ public partial class RuleEditorWindow : Window
             }).IsChecked = true;
         }
 
+        if (preference && source == null)
+        {
+            ValueTab.IsChecked = Restore.IsChecked = Baseline.IsChecked = true;
+            FormTitle.Text = "保护应用偏好";
+        }
+        void ShowAction(object? sender, RoutedEventArgs args)
+        {
+            bool repair = ValueTab.IsChecked == true && Restore.IsChecked == true && !_draft.LegacyConditions;
+            SaveAndRun.IsEnabled = RuleEnabled.IsChecked == true;
+            SaveAndRun.Content = repair ? ManualMode.IsChecked == true ? "保存并修复一次" : "保存并保护"
+                : ManualMode.IsChecked == true ? "保存并检查" : "保存并观察";
+        }
+        AddHandler(System.Windows.Controls.Primitives.ToggleButton.CheckedEvent, new RoutedEventHandler(ShowAction));
+        AddHandler(System.Windows.Controls.Primitives.ToggleButton.UncheckedEvent, new RoutedEventHandler(ShowAction));
+        ShowAction(null, new());
         Loaded += (_, _) =>
         {
-            CatalogTheme.Apply(this);
             RuleName.Focus();
             RuleName.SelectAll();
         };
@@ -111,11 +127,12 @@ public partial class RuleEditorWindow : Window
             var edited = _draft.Build();
             if (edited is CustomRegistryRule value && !_draft.LegacyConditions &&
                 _draft.Action == RuleAction.Restore && !SupportedTargets(value) &&
-                MessageBox.Show(this, "这组目标超出允许还原的范围，整条规则只能观察。仍要保存原有还原意图吗？",
+                MessageBox.Show(Window.GetWindow(this), "这组目标超出允许还原的范围，整条规则只能观察。仍要保存原有还原意图吗？",
                     "仅观察", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
+            RunAfterSave = sender == SaveAndRun && edited.Enabled;
             Result = edited;
-            DialogResult = true;
+            AcceptForm();
         }
         catch (InvalidDataException ex)
         {
