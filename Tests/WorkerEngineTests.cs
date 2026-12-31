@@ -30,6 +30,7 @@ public sealed class WorkerEngineTests : IDisposable
         public bool Unknown { get; set; }
         public bool FailInspection { get; set; }
         public string? DifferentRule { get; set; }
+        public Func<RuleBase, Inspection>? InspectRule { get; set; }
         public bool LegacyRunning => Unknown ? throw new IOException("unavailable") : Legacy;
         public OsFamily SystemVersion => OsFamily.Win11;
         public List<Feed> Feeds { get; } = [];
@@ -45,6 +46,7 @@ public sealed class WorkerEngineTests : IDisposable
         {
             Calls.Add(rule.Name);
             if (FailInspection) throw new IOException("simulated read failure");
+            if (InspectRule != null) return InspectRule(rule);
             return new(true, rule.Name != DifferentRule, "observed");
         }
     }
@@ -76,6 +78,143 @@ public sealed class WorkerEngineTests : IDisposable
     }
 
     private WorkerEngine Open(int ms = 0) => new(Root, _environment, "test", At(ms));
+
+    private string CaptureAssociations()
+    {
+        var path = Directory.CreateDirectory(Path.Combine(_temp, "associations")).FullName;
+        var row = new Dictionary<string, object>
+        {
+            ["$type"] = "EverDefault.Core.Model.DefaultAppRule, EverDefault.Core",
+            ["Id"] = Guid.NewGuid(), ["Name"] = "Viewer", ["Mode"] = (int)RuleMode.Manual,
+            ["Extensions"] = new[] { ".pdf", ".png" }, ["ProgId"] = "Wanted",
+            ["Protocols"] = new[] { "https" }, ["ProtocolProgId"] = "Wanted"
+        };
+        File.WriteAllText(Path.Combine(path, "rules.json"), JsonSerializer.Serialize(new[] { row }));
+        File.WriteAllText(Path.Combine(path, "settings.json"), JsonSerializer.Serialize(new AppSettings()));
+        File.WriteAllText(Path.Combine(path, "baselines.json"), "[]");
+        return new HandoverStore(Root).Capture(path);
+    }
+
+    [Fact]
+    public void EachAssociationTransitionIsReportedWithoutRepeatingUnchangedChecks()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var version = CaptureAssociations();
+        var choices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        _environment.InspectRule = rule => !OperatingSystem.IsWindows() ? throw new PlatformNotSupportedException() :
+            RegistryInspector.CheckAssociations(RegistryInspector.Targets(rule),
+            key =>
+            {
+                var id = choices.GetValueOrDefault(key, "Wanted");
+                if (id == "denied") throw new UnauthorizedAccessException();
+                return new(id, id);
+            });
+        int ms = 0;
+        long Check(WorkerEngine engine)
+        {
+            Apply(engine, WorkerAction.Check, ++ms);
+            engine.Tick(At(ms));
+            return engine.Status().AlertSequence;
+        }
+        using (var worker = Open())
+        {
+            Apply(worker, WorkerAction.Activate, 0, version);
+            choices[".png"] = "Private.Viewer";
+            Assert.Equal(1, Check(worker));
+            choices[".png"] = "PRIVATE.VIEWER";
+            Assert.Equal(1, Check(worker));
+            choices["https"] = "Private.Browser";
+            Assert.Equal(2, Check(worker));
+            choices.Remove(".png");
+            choices[".pdf"] = "Private.Editor";
+            Assert.Equal(3, Check(worker)); // Same count, different affected format.
+            choices[".pdf"] = "Private.Another";
+            Assert.Equal(4, Check(worker)); // Same format, different handler.
+            choices["https"] = "denied";
+            Assert.Equal(5, Check(worker));
+            Assert.Equal(5, Check(worker));
+            choices[".png"] = "Private.Viewer";
+            Assert.Equal(6, Check(worker)); // One failed lookup must not mask the others.
+            Assert.DoesNotContain("Private", JsonSerializer.Serialize(worker.Status()));
+        }
+        using var restarted = Open(ms);
+        Assert.Equal(0, Check(restarted));
+        choices.Remove(".png");
+        Assert.Equal(1, Check(restarted));
+        choices.Clear();
+        Assert.Equal(1, Check(restarted));
+        Assert.Equal(8, new ActivityLog(Root).Read().Count);
+        var progress = File.ReadAllText(Path.Combine(Root, "checkpoints", version + ".json"));
+        Assert.DoesNotContain("Private", progress, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(".pdf", progress);
+        Assert.DoesNotContain("https", progress);
+        Assert.DoesNotContain("Issues", progress);
+        var cache = File.ReadAllText(Path.Combine(Root, "checkpoints", version + ".issues.json"));
+        Assert.DoesNotContain("HandlerKey", cache);
+        Assert.DoesNotContain("Private", cache, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(".pdf", cache);
+        Assert.DoesNotContain("https", cache);
+    }
+
+    [Fact]
+    public void UnresolvedRuleIsNotRealertedAfterHistoryRollsOverAndWorkerRestarts()
+    {
+        var version = Capture(RuleMode.Manual, extraManual: 63);
+        _environment.DifferentRule = "Manual";
+        using (var first = Open())
+        {
+            Apply(first, WorkerAction.Activate, 0, version);
+            Apply(first, WorkerAction.Check, 10);
+            first.Tick(At(10));
+            Assert.Equal(60, first.Status().Recent.Count);
+            Assert.All(first.Status().Recent, item => Assert.True(item.Matches));
+        }
+        using var worker = Open(20);
+        var unresolved = Assert.Single(worker.Status().UnresolvedRules!);
+        Apply(worker, WorkerAction.Check, 30);
+        worker.Tick(At(30));
+        Assert.Equal(unresolved, Assert.Single(worker.Status().UnresolvedRules!));
+        Assert.Equal(0, worker.Status().AlertSequence);
+        Assert.Single(new ActivityLog(Root).Read());
+        _environment.DifferentRule = null;
+        Apply(worker, WorkerAction.Check, 40);
+        worker.Tick(At(40));
+        Assert.Empty(worker.Status().UnresolvedRules!);
+        Assert.Equal(2, new ActivityLog(Root).Read().Count);
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("stale")]
+    [InlineData("damaged")]
+    public void UnavailableIssueCacheFallsBackToPreviewEightCheckpoint(string scenario)
+    {
+        var version = Capture(RuleMode.Manual);
+        _environment.DifferentRule = "Manual";
+        using (var first = Open())
+        {
+            Apply(first, WorkerAction.Activate, 0, version);
+            Apply(first, WorkerAction.Check, 10);
+            first.Tick(At(10));
+        }
+        var file = Path.Combine(Root, "checkpoints", version + ".issues.json");
+        Assert.True(File.Exists(file));
+        if (scenario == "missing") File.Delete(file);
+        else if (scenario == "damaged") File.WriteAllText(file, "{");
+        else
+        {
+            var snapshot = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+            snapshot["Checks"] = 999;
+            File.WriteAllText(file, snapshot.ToJsonString());
+        }
+        Assert.Null(new RuntimeJournal(Root).ReadProgress(version)!.Issues);
+        using var next = Open(20);
+        Assert.Equal(version, next.Status().Version);
+        Assert.Single(next.Status().UnresolvedRules!);
+        Apply(next, WorkerAction.Check, 30);
+        next.Tick(At(30));
+        Assert.Equal(0, next.Status().AlertSequence);
+    }
 
     [Fact]
     public void TimedPauseSurvivesRestartExpiresAndRejectsStaleCommands()

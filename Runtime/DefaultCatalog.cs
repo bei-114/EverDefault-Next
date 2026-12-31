@@ -84,7 +84,8 @@ public static class DefaultCatalog
             if (hr == unchecked((int)0x80070483)) return null; // ERROR_NO_ASSOCIATION
             if (hr == unchecked((int)0x80070005)) throw new UnauthorizedAccessException();
             if (hr != 0) throw new COMException("无法查询默认应用。", hr);
-            if (string.IsNullOrWhiteSpace(id) || !ValidId(id)) throw new InvalidDataException();
+            if (!string.Equals(id, "Undecided", StringComparison.OrdinalIgnoreCase) &&
+                !AssociationFormat.IsExpectedProgId(id)) throw new InvalidDataException();
             return id;
         }
     }
@@ -128,7 +129,7 @@ public static class DefaultCatalog
                     missing++;
                     continue;
                 }
-                if (!ValidId(id))
+                if (!AssociationFormat.IsExpectedProgId(id))
                 {
                     unavailable++;
                     continue;
@@ -144,18 +145,6 @@ public static class DefaultCatalog
             }
         }
         return new(items.AsReadOnly(), missing, unavailable);
-    }
-
-    internal static bool ValidId(string id)
-    {
-        if (string.IsNullOrWhiteSpace(id) || id.Length > 255 || id != id.Trim() || id.Any(char.IsControl) ||
-            id.IndexOfAny(['"', ':', '/', '*', '?', '%', '|', '<', '>']) >= 0)
-            return false;
-        // Windows 也可能返回 Applications\程序名.exe 形式的标识。只把它当作数据。
-        const string prefix = @"Applications\";
-        return !id.Contains('\\') ||
-               (id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && id.Length > prefix.Length &&
-                !id[prefix.Length..].Contains('\\'));
     }
 
     public static IReadOnlyList<DefaultAppRule> CreateRules(IEnumerable<DefaultAssociation> selected)

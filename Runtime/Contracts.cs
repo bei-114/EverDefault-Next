@@ -1,6 +1,12 @@
 namespace EverDefault.Next;
 
-public sealed record Inspection(bool Success, bool? Matches, string Message, bool Repaired = false);
+public sealed record Inspection(bool Success, bool? Matches, string Message, bool Repaired = false)
+{
+    // Per-format state and a process-local comparison of the chosen handlers.
+    // Neither of these is part of the status response.
+    internal string? AssociationPattern { get; init; }
+    internal int? HandlerKey { get; init; }
+}
 
 public sealed record Observation(DateTime CheckedUtc, Guid RuleId, string RuleName, bool Success,
     bool? Matches, string Message, bool Repaired = false)
@@ -14,7 +20,12 @@ public sealed record WorkerStatus(Guid Revision, string? Version, string Mode, b
     int Rules, int Monitored, int Scheduled, int Manual, int Watchers, int Fallback,
     long Checks, string? Notice, IReadOnlyList<Observation> Recent, ProtectionStatus? Protection = null,
     DateTime? PauseUntilUtc = null, IReadOnlyDictionary<Guid, DateTime>? RulePauses = null,
-    long AlertSequence = 0, Observation? LastAlert = null);
+    long AlertSequence = 0, Observation? LastAlert = null)
+{
+    // Older workers only supply Recent. A new worker can report unresolved
+    // rules even after their checks have left the 60-entry display history.
+    public Guid[]? UnresolvedRules { get; init; }
+}
 
 public enum WorkerAction
 {

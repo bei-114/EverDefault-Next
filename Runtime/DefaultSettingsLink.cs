@@ -26,9 +26,7 @@ public static class DefaultSettingsLink
     {
         try
         {
-            if (!ValidTarget(target) || !ValidText(expectedProgId, 255) ||
-                expectedProgId.Equals("Undecided", StringComparison.OrdinalIgnoreCase) ||
-                expectedProgId.IndexOfAny(['"', ':', '/', '*', '?', '%', '|', '<', '>']) >= 0)
+            if (!ValidTarget(target) || !AssociationFormat.IsExpectedProgId(expectedProgId))
                 return General;
             bool supported = build switch
             {

@@ -195,6 +195,17 @@ internal static class Program
         Check(Control<TextBlock>("RuleStatus").Text == "保护中" &&
             (string)Control<RadioButton>("ReadyFilter").Content == "1", "live badges reflect actual grant");
         Render("armed");
+        var attention = Control<RadioButton>("AttentionFilter");
+        var activeRules = Control<ListBox>("Rules");
+        var issues = protectedReport.Rows.Select(row => row.Id).ToArray();
+        window.ShowRuntime(observed with { Checks = observed.Checks + 1, UnresolvedRules = issues }, [observed.Version!]);
+        attention.IsChecked = true;
+        activeRules.SelectedIndex = 1;
+        window.ShowRuntime(observed with { Checks = observed.Checks + 2, UnresolvedRules = issues[..2] }, [observed.Version!]);
+        var keptSelection = (activeRules.SelectedItem as RulePreview)?.Id == issues[1];
+        Control<RadioButton>("AllFilter").IsChecked = true;
+        window.ShowRuntime(observed, [observed.Version!]);
+        activeRules.SelectedIndex = 0;
         Check(Control<Button>("RememberRule").Visibility == Visibility.Visible &&
             Control<Button>("RememberRule").IsEnabled && Control<Button>("ForgetRule").IsEnabled &&
             Control<Button>("LoginSettings").Visibility == Visibility.Collapsed, "remember a session grant");
@@ -247,7 +258,7 @@ internal static class Program
         Check(Control<Button>("ProtectRule").Visibility == Visibility.Collapsed &&
             Control<Button>("DefaultApps").Visibility == Visibility.Visible &&
             Control<TextBlock>("RuleReason").Text.Contains("仅观察"), "associations never offer automatic repair");
-        var mailStatus = observed with { Rules = 1, Checks = observed.Checks + 1,
+        var mailStatus = observed with { Rules = 1, Checks = observed.Checks + 1, UnresolvedRules = null,
             Protection = observed.Protection! with { Armed = [], Pending = 0 },
             Recent = [new(DateTime.UtcNow, appRule.Id, appRule.Name, true, false, "仅观察。当前选择已失效。")] };
         window.ShowRuntime(mailStatus with { Revision = Guid.NewGuid() }, [observed.Version!]);
@@ -295,9 +306,26 @@ internal static class Program
         Render("associations-small", 900, 560);
         ((Button)page.FindName("Back")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(reviewing.IsCompleted && !reviewing.Result, "return to library");
+        // Offscreen routed events exercise repeat unload without opening
+        // Settings, creating an HWND, or querying the current user.
+        Check(keptSelection, "live refresh preserves the selected unresolved rule");
+        for (var turn = 0; turn < 2; turn++)
+        {
+            page.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            page.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+            page.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+        }
+        Console.WriteLine("Unresolved rule selection, history rollover and repeated association page unload passed.");
         Console.WriteLine("Association review, status filters, search, XML availability and refreshed results passed.");
         window.ShowRuntime(mailStatus with { Recent = [], Checks = mailStatus.Checks + 1 }, [observed.Version!]);
         Check((string)Control<RadioButton>("AttentionFilter").Content == "0", "resolved mismatch clears");
+        var olderIssue = mailStatus with { Checks = mailStatus.Checks + 62, Recent = [], UnresolvedRules = [appRule.Id] };
+        window.ShowRuntime(olderIssue, [observed.Version!]);
+        Check((string)Control<RadioButton>("AttentionFilter").Content == "1" &&
+            Control<TextBlock>("LastCheck").Text.Contains("仍有问题"), "outstanding issue outside display history");
+        window.ShowRuntime(olderIssue with { Checks = olderIssue.Checks + 1, UnresolvedRules = [] }, [observed.Version!]);
+        Check((string)Control<RadioButton>("AttentionFilter").Content == "0" &&
+            Control<TextBlock>("LastCheck").Visibility == Visibility.Collapsed, "resolved older issue clears");
         foreach (var changed in new[] { observed with { Version = "unseen" }, observed with { Paused = true },
             observed with { Protection = observed.Protection! with { Available = false } } })
         {

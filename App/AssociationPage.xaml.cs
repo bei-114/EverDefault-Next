@@ -33,7 +33,7 @@ public partial class AssociationPage : RuleForm
     }
 
     private readonly AssociationReview _review;
-    private readonly CancellationTokenSource _closing = new();
+    private CancellationTokenSource? _visit;
     private Row[] _rows = [];
     private Window? _window;
     private bool _busy, _awaitingReturn;
@@ -55,6 +55,8 @@ public partial class AssociationPage : RuleForm
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_visit != null) return;
+        _visit = new();
         _window = Window.GetWindow(this);
         if (_window != null) _window.Activated += OnReturn;
         await RefreshAsync();
@@ -63,8 +65,12 @@ public partial class AssociationPage : RuleForm
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         if (_window != null) _window.Activated -= OnReturn;
-        _closing.Cancel();
-        _closing.Dispose();
+        _window = null;
+        var visit = _visit;
+        _visit = null;
+        _busy = _awaitingReturn = false;
+        visit?.Cancel();
+        visit?.Dispose();
     }
 
     private async void OnReturn(object? sender, EventArgs e)
@@ -85,12 +91,12 @@ public partial class AssociationPage : RuleForm
 
     private async Task RefreshAsync()
     {
-        if (_busy || !IsLoaded) return;
+        if (_busy || !IsLoaded || _visit == null) return;
         _awaitingReturn = false;
         Busy(true);
         ShowNote();
         CheckedAt.Text = "正在向 Windows 核对…";
-        var token = _closing.Token;
+        var token = _visit.Token;
         try
         {
             var results = await Task.Run(() => _review.Scan(token), token);
@@ -147,12 +153,13 @@ public partial class AssociationPage : RuleForm
 
     private async void OnSettings(object sender, RoutedEventArgs e)
     {
-        if (_busy || sender is not FrameworkElement { DataContext: Row row }) return;
+        if (_busy || _visit == null || sender is not FrameworkElement { DataContext: Row row }) return;
+        var token = _visit.Token;
         Busy(true);
         string uri;
         try { uri = await Task.Run(() => DefaultSettingsLink.Resolve(row.Goal.Target, row.Goal.Expected)); }
-        finally { if (IsLoaded) Busy(false); }
-        if (!IsLoaded) return;
+        finally { if (!token.IsCancellationRequested && IsLoaded) Busy(false); }
+        if (token.IsCancellationRequested || !IsLoaded) return;
         _awaitingReturn = true;
         Note.Text = $"请在 Windows 中找到 {row.Goal.Label}，选择 {row.App}。返回后会重新核对。";
         try { OpenSettings(uri); }

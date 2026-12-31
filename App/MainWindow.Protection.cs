@@ -66,12 +66,14 @@ public partial class MainWindow
         if (row == null || SourceRule(row.Id) is not { } rule) return;
         RuleStatus.Text = RuleLabel(row);
         var recent = Live ? _worker!.Recent.FirstOrDefault(entry => entry.RuleId == rule.Id) : null;
-        LastCheck.Visibility = recent == null ? Visibility.Collapsed : Visibility.Visible;
-        LastCheck.Text = recent == null ? "" : $"{recent.CheckedUtc.ToLocalTime():MM-dd HH:mm:ss}  ·  " +
+        var outstanding = Live && _differences.Contains(rule.Id);
+        LastCheck.Visibility = recent != null || outstanding ? Visibility.Visible : Visibility.Collapsed;
+        LastCheck.Text = recent == null ? (outstanding ? "上次检查仍有问题，详情已移出最近记录。请重新核对。" : "")
+            : $"{recent.CheckedUtc.ToLocalTime():MM-dd HH:mm:ss}  ·  " +
             (!recent.Success ? "检查失败" : recent.Repaired ? "已修复" :
                 recent.Matches switch { true => "一致", false => "发现差异", null => "需复核" }) + "  ·  " + recent.Message;
         LastCheck.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
-            recent != null && (!recent.Success || recent.Matches != true) ? "WarningBrush" : "TextSecondaryBrush");
+            outstanding ? "WarningBrush" : "TextSecondaryBrush");
         RuleReason.Text = row.State != ReviewState.Ready ? row.Reason : rule switch
         {
             DefaultAppRule => "仅观察默认应用。发生变化后，需要在 Windows 设置中手动改回。",

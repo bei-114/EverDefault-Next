@@ -134,6 +134,11 @@ public partial class MainWindow : Window
     {
         _differences.Clear();
         if (!Live) return;
+        if (_worker!.UnresolvedRules is { } unresolved)
+        {
+            _differences.UnionWith(unresolved);
+            return;
+        }
         foreach (var entry in _worker!.Recent.DistinctBy(entry => entry.RuleId))
             if (!entry.Success || entry.Matches != true) _differences.Add(entry.RuleId);
     }
@@ -144,7 +149,7 @@ public partial class MainWindow : Window
             ? Visibility.Visible : Visibility.Collapsed;
         AllFilter.Content = report.Rows.Count.ToString();
         UpdateDifferences();
-        AttentionFilter.ToolTip = Live ? "配置问题和最近 60 次检查中仍有差异、未确认或失败的规则" : "已阻止、有冲突或需复核的规则";
+        AttentionFilter.ToolTip = Live ? "配置问题和仍有差异、未确认或检查失败的规则" : "已阻止、有冲突或需复核的规则";
         AttentionFilter.Content = report.Rows.Count(NeedsAttention).ToString();
         ReadyFilter.Content = report.Rows.Count(IsReady).ToString();
         ReadyFilter.Tag = Live ? "保护中" : "配置就绪";
@@ -171,7 +176,7 @@ public partial class MainWindow : Window
         Search.Focus();
     }
 
-    private void RefreshList()
+    private void RefreshList(Guid? keep = null)
     {
         if (_report == null)
             return;
@@ -200,8 +205,9 @@ public partial class MainWindow : Window
         EmptyResults.Text = _report.Rows.Count == 0 ? "还没有规则，点「添加规则」开始。" : "没有匹配的规则，请更改搜索或筛选条件。";
         if (visible.Count != 0)
         {
-            Rules.SelectedIndex = 0;
-            Rules.ScrollIntoView(visible[0]);
+            var selected = keep.HasValue ? visible.FirstOrDefault(r => r.Id == keep.Value) : null;
+            Rules.SelectedItem = selected ?? visible[0];
+            Rules.ScrollIntoView(Rules.SelectedItem);
         }
         else
         {

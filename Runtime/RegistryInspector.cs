@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using System.Text;
 using EverDefault.Core.Model;
 using EverDefault.Registry.Access;
@@ -80,20 +81,33 @@ public static class RegistryInspector
     {
         if (targets.Count == 0) return new(true, null, "没有可观察的有效关联。");
         int different = 0, unknown = 0, denied = 0;
+        var states = new byte[targets.Count];
+        var handlers = new HashCode();
+        int index = 0;
         foreach (var target in targets)
         {
-            // Keep per-format values in memory only. The journal receives counts.
+            // The target order is fixed by this version of the rule. Compare
+            // handlers in this process only, never persist an application ID.
             var result = AssociationResult.Check(new(target.Association!, target.ProgId!, "", false), query);
+            states[index++] = (byte)result.State;
+            handlers.Add(result.Saved, StringComparer.OrdinalIgnoreCase);
+            handlers.Add(result.Effective, StringComparer.OrdinalIgnoreCase);
             if (result.State == AssociationState.Denied) denied++;
             else if (result.State == AssociationState.Unknown) unknown++;
             else if (!result.Matches) different++;
         }
 
-        if (unknown + denied > 0)
-            return new(false, null, $"仅观察。{different} 项有差异，{denied} 项无读取权限，{unknown} 项查询失败。");
-        return new(true, different == 0, different == 0
-            ? $"仅观察。{targets.Count} 项用户选择与实际生效应用均符合规则。"
-            : $"仅观察。{targets.Count} 项中有 {different} 项选择缺失、已失效或与规则不符，请检查 Windows 默认应用。");
+        if (unknown + denied + different == 0)
+            return new(true, true, $"仅观察。{targets.Count} 项用户选择与实际生效应用均符合规则。");
+        var complete = unknown + denied == 0;
+        var message = complete
+            ? $"仅观察。{targets.Count} 项中有 {different} 项选择缺失、已失效或与规则不符，请检查 Windows 默认应用。"
+            : $"仅观察。{different} 项有差异，{denied} 项无读取权限，{unknown} 项查询失败。";
+        return new(complete, complete ? false : null, message)
+        {
+            AssociationPattern = Convert.ToHexString(SHA256.HashData(states)),
+            HandlerKey = handlers.ToHashCode()
+        };
     }
 
     private static Inspection CheckValues(CustomRegistryRule rule, IReadOnlyList<Target> targets,
@@ -156,6 +170,8 @@ public static class RegistryInspector
             const string protocols = @"Software\Microsoft\Windows\Shell\Associations\UrlAssociations";
             var sharedId = app.ProgId?.Trim();
             var protocolId = app.ResolveProtocolProgId();
+            var sharedValid = AssociationFormat.IsExpectedProgId(sharedId);
+            if (app.Protocols is { Count: > 0 } && !AssociationFormat.IsExpectedProgId(protocolId)) return [];
             foreach (var raw in app.Extensions ?? [])
             {
                 var ext = DefaultAppRule.NormalizeExtension(raw);
@@ -164,13 +180,13 @@ public static class RegistryInspector
                 if (!seen.Add(subkey)) continue;
                 var progId = app.ProgIdMap != null && app.ProgIdMap.TryGetValue(ext, out var mapped)
                     && !string.IsNullOrWhiteSpace(mapped) ? mapped.Trim() : sharedId;
-                if (string.IsNullOrWhiteSpace(progId)) return [];
+                if (!(ReferenceEquals(progId, sharedId) ? sharedValid : AssociationFormat.IsExpectedProgId(progId))) return [];
                 targets.Add(new(new RegPath(RegistryHiveRoot.CurrentUser, subkey), progId, ext));
             }
             foreach (var raw in app.Protocols ?? [])
             {
                 var protocol = DefaultAppRule.NormalizeProtocol(raw);
-                if (!AssociationFormat.IsProtocol(protocol, raw) || string.IsNullOrWhiteSpace(protocolId)) return [];
+                if (!AssociationFormat.IsProtocol(protocol, raw)) return [];
                 var subkey = $@"{protocols}\{protocol}\UserChoice";
                 if (seen.Add(subkey))
                     targets.Add(new(new RegPath(RegistryHiveRoot.CurrentUser, subkey), protocolId, protocol));

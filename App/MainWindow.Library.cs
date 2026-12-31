@@ -31,7 +31,7 @@ public partial class MainWindow
                 if (!_differences.SetEquals(previous))
                 {
                     AttentionFilter.Content = _report.Rows.Count(NeedsAttention).ToString();
-                    if (AttentionFilter.IsChecked == true) RefreshList();
+                    if (AttentionFilter.IsChecked == true) RefreshList(SelectedRule?.Id);
                 }
             }
             return;
@@ -43,12 +43,7 @@ public partial class MainWindow
         var selected = SelectedRule?.Id;
         SetRows(next);
         SetLibraryAction();
-        RefreshList();
-        if (selected != null && Rules.Items.OfType<RulePreview>().FirstOrDefault(r => r.Id == selected) is { } item)
-        {
-            Rules.SelectedItem = item;
-            Rules.ScrollIntoView(item);
-        }
+        RefreshList(selected);
     }
     private bool Live => _protectionVersion != null && _protectionVersion == _worker?.Version;
     private RuleBase? SelectedRule => Rules.SelectedItem is RulePreview row ? SourceRule(row.Id) : null;

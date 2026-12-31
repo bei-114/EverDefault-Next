@@ -73,8 +73,7 @@ public sealed class AssociationReview
                 continue;
             }
             var targets = RegistryInspector.Targets(rule);
-            if (targets.Count == 0 || targets.Any(t => !DefaultCatalog.ValidId(t.ProgId!) ||
-                string.Equals(t.ProgId, "Undecided", StringComparison.OrdinalIgnoreCase)))
+            if (targets.Count == 0)
             {
                 ExcludedRules++;
                 PolicyError = "默认应用规则含有无效的目标或应用标识。请检查后再导出。";

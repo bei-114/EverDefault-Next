@@ -11,7 +11,7 @@ internal sealed class ObservationSession : IDisposable
     private readonly IRuntimeEnvironment _environment;
     private readonly ActiveProtection _protection;
     private readonly ActivityLog _activity;
-    private readonly Dictionary<Guid, (bool Success, bool? Matches)> _outcomes = [];
+    private readonly Dictionary<Guid, UnresolvedCheck> _unresolved = [];
     private IReadOnlyDictionary<Guid, DateTime> _rulePauses = new Dictionary<Guid, DateTime>();
     private readonly RuleScheduler _scheduler = new();
     private readonly Dictionary<Guid, BaselineRecord[]> _baselines;
@@ -43,17 +43,22 @@ internal sealed class ObservationSession : IDisposable
         if (progress != null)
         {
             _checks = progress.Checks;
+            if (progress.Issues != null)
+                foreach (var id in data.Rules.Select(rule => rule.Id))
+                    if (progress.Issues.TryGetValue(id, out var issue)) _unresolved[id] = issue;
             foreach (var entry in progress.Recent)
             {
                 _recent.Enqueue(entry);
-                _outcomes[entry.RuleId] = (entry.Success, entry.Matches);
+                if (progress.Issues != null) continue;
+                if (entry.Success && entry.Matches == true) _unresolved.Remove(entry.RuleId);
+                else _unresolved[entry.RuleId] = new(entry.Success, entry.Matches);
             }
         }
         if (previous?.Version == version)
         {
             // The 60 most recent checks are not a change log. Preserve the full
             // outcome map and the last alert across a same-version pause/resume.
-            _outcomes = new(previous._outcomes);
+            _unresolved = new(previous._unresolved);
             _alertSequence = previous._alertSequence;
             _lastAlert = previous._lastAlert;
             _manual = new(previous._manual);
@@ -217,10 +222,16 @@ internal sealed class ObservationSession : IDisposable
         var entry = new Observation(now, rule.Id, name[..Math.Min(name.Length, 96)], result.Success,
             result.Matches, result.Message[..Math.Min(result.Message.Length, 240)], result.Repaired);
         _recent.Enqueue(entry);
-        var outcome = (result.Success, result.Matches);
-        var changed = _outcomes.TryGetValue(rule.Id, out var previous)
-            ? previous != outcome : !result.Success || result.Matches != true;
-        _outcomes[rule.Id] = outcome;
+        bool changed;
+        if (result.Success && result.Matches == true)
+            changed = _unresolved.Remove(rule.Id);
+        else
+        {
+            var issue = new UnresolvedCheck(result.Success, result.Matches, result.AssociationPattern)
+                { HandlerKey = result.HandlerKey };
+            changed = !_unresolved.TryGetValue(rule.Id, out var previous) || issue.ChangedFrom(previous);
+            _unresolved[rule.Id] = issue;
+        }
         if (result.Repaired || (changed && (!result.Success || result.Matches == false)))
         {
             _lastAlert = entry;
@@ -233,7 +244,8 @@ internal sealed class ObservationSession : IDisposable
         }
     }
 
-    public Progress Checkpoint() => new(1, Version, new(_scheduler.Snapshot()), _checks, _recent.ToArray());
+    public Progress Checkpoint() => new(1, Version, new(_scheduler.Snapshot()), _checks, _recent.ToArray())
+        { Issues = _unresolved.Count == 0 ? null : new(_unresolved) };
 
     public void Flush(RuntimeJournal journal)
     {
@@ -246,7 +258,7 @@ internal sealed class ObservationSession : IDisposable
         _feed?.FallbackCount ?? _monitored, _checks, notice ?? Warning ??
         (_paused && !UserPaused ? "全局暂停到期后自动恢复观察。" : null), _recent.Reverse().ToArray(),
         PauseUntilUtc: _paused && !UserPaused ? _data.Settings?.PauseUntilUtc : null, RulePauses: _rulePauses,
-        AlertSequence: _alertSequence, LastAlert: _lastAlert);
+        AlertSequence: _alertSequence, LastAlert: _lastAlert) { UnresolvedRules = _unresolved.Keys.ToArray() };
 
     public void Dispose() => _feed?.Dispose();
 }

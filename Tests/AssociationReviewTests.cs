@@ -140,10 +140,38 @@ public sealed class AssociationReviewTests
     [InlineData("..png", "Demo")]
     public void InvalidTargetsOrProgIdsBlockTheWholeExport(string extension, string id)
     {
-        var review = new AssociationReview(Report(Rule(extension, id), Rule(".ok")));
+        var rule = Rule(extension, id);
+        var report = Report(rule, Rule(".ok"));
+        Assert.Equal(ReviewState.Blocked, report.Rows[0].State);
+        Assert.Empty(RegistryInspector.Targets(rule));
+        var review = new AssociationReview(report);
         Assert.Equal(".ok", Assert.Single(review.Goals).Target);
         Assert.NotNull(review.PolicyError);
         Assert.Throws<InvalidOperationException>(() => review.PolicyXml());
+    }
+
+    [Theory]
+    [InlineData("Undecided")]
+    [InlineData(@"C:\app.exe")]
+    [InlineData("Bad|Value")]
+    public void InvalidProtocolIdDoesNotStartObservation(string id)
+    {
+        var rule = Rule(".pdf");
+        rule.Protocols = ["https"];
+        rule.ProtocolProgId = id;
+        Assert.Equal(ReviewState.Blocked, Assert.Single(Report(rule).Rows).State);
+        Assert.Empty(RegistryInspector.Targets(rule));
+    }
+
+    [Fact]
+    public void APerExtensionMappingCanReplaceAnUnusableFallback()
+    {
+        var rule = Rule(".pdf", "Undecided");
+        rule.ProgIdMap[".pdf"] = @"Applications\Example.exe";
+        var report = Report(rule);
+        Assert.Equal(ReviewState.Ready, Assert.Single(report.Rows).State);
+        Assert.Equal(@"Applications\Example.exe", Assert.Single(RegistryInspector.Targets(rule)).ProgId);
+        Assert.Null(new AssociationReview(report).PolicyError);
     }
 
     [Theory]

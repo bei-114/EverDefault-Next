@@ -7,7 +7,20 @@ internal sealed record PauseOverrides(DateTime? Global, Dictionary<Guid, DateTim
 internal sealed record Selection(int Schema, string? Version, bool Paused,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PauseOverrides? Overrides = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Grants = null);
-internal sealed record Progress(int Schema, string Version, Dictionary<Guid, DateTime> Due, long Checks, Observation[] Recent);
+internal sealed record UnresolvedCheck(bool Success, bool? Matches, string? Pattern = null)
+{
+    [JsonIgnore] public int? HandlerKey { get; init; }
+
+    public bool ChangedFrom(UnresolvedCheck old) =>
+        Success != old.Success || Matches != old.Matches ||
+        (old.Pattern != null && Pattern != old.Pattern) ||
+        (old.HandlerKey.HasValue && HandlerKey.HasValue && old.HandlerKey != HandlerKey);
+}
+
+internal sealed record Progress(int Schema, string Version, Dictionary<Guid, DateTime> Due, long Checks, Observation[] Recent)
+{
+    [JsonIgnore] public Dictionary<Guid, UnresolvedCheck>? Issues { get; init; }
+}
 
 // The selection is committed last. Its referenced tree is immutable and the
 // checkpoint for each version is independently replaceable and recoverable.
@@ -21,6 +34,9 @@ internal sealed class RuntimeJournal(string root)
     };
 
     private string SelectionFile => Path.Combine(root, "selection.json");
+    // Keep the strict Preview 8 checkpoint readable by the previous version.
+    // This optional cache can only affect alert deduplication, never permissions.
+    private sealed record IssueCache(string Version, long Checks, DateTime LastUtc, Dictionary<Guid, UnresolvedCheck> Items);
     private string ProgressFile(string version)
     {
         if (version.Length is < 1 or > 128 || !version.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
@@ -47,6 +63,20 @@ internal sealed class RuntimeJournal(string root)
             value.Recent == null || value.Recent.Length > 60 ||
             value.Recent.Any(e => e == null || e.RuleName == null || e.Message == null)))
             throw new InvalidDataException("运行检查点无效。");
+        if (value == null || value.Recent.Length == 0) return value;
+        try
+        {
+            var cached = Read<IssueCache>(IssueFile(version));
+            if (cached != null && cached.Version == version && cached.Checks == value.Checks &&
+                cached.LastUtc == value.Recent[^1].CheckedUtc && cached.Items is { Count: > 0 and <= 10_000 } &&
+                cached.Items.All(p => p.Key != Guid.Empty && p.Value != null && p.Value.Matches != true &&
+                    (p.Value.Pattern == null || p.Value.Pattern.Length == 64 && p.Value.Pattern.All(char.IsAsciiHexDigit))))
+                return value with { Issues = cached.Items };
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            // An older worker, interrupted write or damaged cache must not prevent observation.
+        }
         return value;
     }
 
@@ -87,7 +117,23 @@ internal sealed class RuntimeJournal(string root)
             Write(RevokedFile, new Epoch(Guid.Empty));
         }
     }
-    public void Save(Progress state) => Write(ProgressFile(state.Version), state);
+    private string IssueFile(string version) => Path.ChangeExtension(ProgressFile(version), ".issues.json");
+
+    public void Save(Progress state)
+    {
+        Write(ProgressFile(state.Version), state);
+        var file = IssueFile(state.Version);
+        try
+        {
+            if (state.Issues is { Count: > 0 } issues && state.Recent.Length > 0)
+                Write(file, new IssueCache(state.Version, state.Checks, state.Recent[^1].CheckedUtc, issues));
+            else if (File.Exists(file)) File.Delete(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The primary checkpoint is durable. An out-of-date cache will be ignored.
+        }
+    }
 
     private static T? Read<T>(string file) where T : class
     {
