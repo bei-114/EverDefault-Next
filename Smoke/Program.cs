@@ -14,9 +14,9 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args is ["--verify-coexistence", var next, var legacy])
+        if (args is ["--verify-coexistence", var next, var legacy, var sandbox])
         {
-            CoexistenceProbe.Run(next, legacy);
+            CoexistenceProbe.Run(next, legacy, sandbox);
             return;
         }
         if (args is ["--hold-parent"])
@@ -49,6 +49,8 @@ internal static class Program
         var app = new App();
         var window = new MainWindow(new NextPreferences());
         DesktopRecoveryChecks.Run(window);
+        SettingsSaveChecks.Run();
+        PreferenceIntegrityChecks.Run();
         T Control<T>(string name) where T : FrameworkElement => (T)window.FindName(name);
 
         void Render(string stem, int width = 1100, int height = 720, Window? dialog = null)
@@ -94,8 +96,6 @@ internal static class Program
             together.Save(temporary.FullName);
             Check(separate.ScopeRevision != originalScope && together.ScopeRevision != separate.ScopeRevision &&
                 NextPreferences.Load(temporary.FullName).ScopeRevision != originalScope, "split round trip invalidates scope");
-            File.WriteAllText(Path.Combine(temporary.FullName, "preferences.json"), "{");
-            Check(NextPreferences.Load(temporary.FullName) == new NextPreferences(), "corrupt preferences");
             var windows = app.Windows.Count;
             var settings = Control<SettingsView>("SettingsPage");
             var activity = Control<ActivityView>("ActivityPage");
@@ -137,7 +137,7 @@ internal static class Program
             activityTab.IsChecked = true;
             Check(query.Text == "4af0" && app.Windows.Count == windows, "preserve activity filter");
             Control<RadioButton>("HomeTab").IsChecked = true;
-            DesktopProbe.Verify(temporary.FullName);
+            DesktopProbe.Verify(Directory.CreateDirectory(Path.Combine(temporary.FullName, "desktop")).FullName);
         }
         finally { temporary.Delete(true); }
         var initialWindows = app.Windows.Count;

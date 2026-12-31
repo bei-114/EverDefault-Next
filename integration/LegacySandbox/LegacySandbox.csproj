@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CI-only. Build the pinned 2.x host and watcher sources with a fixture
+       module in place of the system association module. Never publish this. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>EverDefault.Service</AssemblyName>
+    <Version>2.1.0</Version>
+    <LangVersion>7.3</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <SourceRoot>$(MSBuildThisFileDirectory)../../upstream/src</SourceRoot>
+    <Service>$(SourceRoot)/EverDefault.Service</Service>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <ProjectReference Include="$(SourceRoot)/EverDefault.Core/EverDefault.Core.csproj" />
+    <ProjectReference Include="$(SourceRoot)/EverDefault.Registry/EverDefault.Registry.csproj" />
+    <ProjectReference Include="$(SourceRoot)/EverDefault.Persistence/EverDefault.Persistence.csproj" />
+    <ProjectReference Include="$(SourceRoot)/EverDefault.Ipc/EverDefault.Ipc.csproj" />
+    <Compile Include="$(Service)/Hosting/*.cs" />
+    <Compile Include="$(Service)/Modules/*.cs" Exclude="$(Service)/Modules/DefaultApp*.cs" />
+  </ItemGroup>
+</Project>

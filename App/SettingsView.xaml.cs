@@ -19,6 +19,8 @@ public partial class SettingsView : UserControl
     private ReleaseResult? _seen;
     private DateTime _seenUtc;
     private CancellationTokenSource? _check;
+    private bool _checkingSplit;
+    private int _draftRevision;
     internal event Action<NextPreferences>? Saved;
 
     public SettingsView()
@@ -26,6 +28,7 @@ public partial class SettingsView : UserControl
         InitializeComponent();
         AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler(OnEdited));
         AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler(OnEdited));
+        IsVisibleChanged += (_, _) => { if (!IsVisible) InvalidateSplitCheck(); };
         VersionLabel.Text += "  " + NextPreferences.CurrentVersion;
     }
 
@@ -48,11 +51,15 @@ public partial class SettingsView : UserControl
     private void OnEdited(object sender, RoutedEventArgs e)
     {
         if (e.OriginalSource is CheckBox or RadioButton)
+        {
+            InvalidateSplitCheck();
             Feedback.Text = HasChanges ? "更改尚未保存。切换页面会保留草稿。" : "仅适用于当前 Windows 用户。";
+        }
     }
 
     internal void Leave()
     {
+        InvalidateSplitCheck();
         if (_check == null) return;
         _check.Cancel();
         ReleaseStatus.Visibility = Visibility.Collapsed;
@@ -63,12 +70,14 @@ public partial class SettingsView : UserControl
     internal void TrackSave(NextPreferences next, bool theme = false)
     {
         if (!_initialized) return;
+        InvalidateSplitCheck();
         _current = next;
         if (theme) Dark.IsChecked = next.DarkMode;
     }
 
     internal void LoadSettings(NextPreferences current, bool allowStartup)
     {
+        InvalidateSplitCheck();
         _initialized = true;
         _current = current;
         _seen = null;
@@ -133,17 +142,53 @@ public partial class SettingsView : UserControl
         }
     }
 
-    private async void OnCheckSplit(object sender, RoutedEventArgs e)
+    private void InvalidateSplitCheck()
     {
-        CheckSplit.IsEnabled = false;
+        if (!_checkingSplit) return;
+        _draftRevision++;
+        SplitStatus.Visibility = Visibility.Collapsed;
+        Feedback.Text = HasChanges ? "检查已取消，草稿尚未保存。" : "仅适用于当前 Windows 用户。";
+    }
+
+    private static Task<WorkerScope> ReadSplitAsync() =>
+        Task.Run(() => new WindowsEnvironment(splitDefaults: () => true).Scope);
+
+    private async void OnCheckSplit(object sender, RoutedEventArgs e) =>
+        await CheckOrSaveAsync(ReadSplitAsync);
+
+    // Manual checks and save-on-enable share one in-flight probe. Leave the
+    // draft editable, but never confirm a different draft when the read ends.
+    internal async Task CheckOrSaveAsync(Func<Task<WorkerScope>> read, Action? save = null)
+    {
+        if (_checkingSplit) return;
+        if (save != null && (SplitDefaults.IsChecked != true || _current.SplitDefaults))
+        {
+            save();
+            return;
+        }
+
+        var revision = _draftRevision;
+        _checkingSplit = true;
+        CheckSplit.IsEnabled = SaveButton.IsEnabled = false;
         SplitStatus.Visibility = Visibility.Visible;
         SplitStatus.Text = "正在只读检查 2.x 后台和规则文件…";
+        if (save != null) Feedback.Text = "正在确认 2.x 分工范围…";
+        WorkerScope scope;
         try
         {
-            var scope = await Task.Run(() => new WindowsEnvironment(splitDefaults: () => true).Scope);
-            ShowSplitCheck(scope);
+            scope = await read();
         }
-        finally { CheckSplit.IsEnabled = true; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { scope = WorkerScope.Unknown; }
+        finally
+        {
+            _checkingSplit = false;
+            CheckSplit.IsEnabled = SaveButton.IsEnabled = true;
+        }
+        if (revision != _draftRevision) return;
+        ShowSplitCheck(scope);
+        if (save == null) return;
+        Feedback.Text = scope.BlockReason ?? "分工检查通过，更改尚未保存。";
+        if (scope.BlockReason == null) save();
     }
 
     internal void ShowSplitCheck(WorkerScope scope)
@@ -158,16 +203,13 @@ public partial class SettingsView : UserControl
 
     private void OnSave(object sender, RoutedEventArgs e) => SaveSettings();
 
-    internal void SaveSettings()
+    internal async void SaveSettings() => await CheckOrSaveAsync(ReadSplitAsync, ConfirmAndSave);
+
+    private void ConfirmAndSave()
     {
         bool split = SplitDefaults.IsChecked == true;
         if (split != _current.SplitDefaults)
         {
-            if (split)
-            {
-                var check = new WindowsEnvironment(splitDefaults: () => true).Scope;
-                if (check.BlockReason is string reason) { Feedback.Text = reason; return; }
-            }
             var detail = split
                 ? "Next 将跳过全部默认应用规则。2.x 运行时，Next 会检查其本机规则文件，只有全部为默认应用类型才允许分工。不会修改 2.x 或新增保护授权。"
                 : "恢复独占模式。2.x 后台运行时，Next 将拒绝启用。";
@@ -210,6 +252,11 @@ public partial class SettingsView : UserControl
             Updates = updates
         };
         try { next.Save(); }
+        catch (InvalidDataException ex)
+        {
+            Feedback.Text = ex.Message;
+            return;
+        }
         catch (Exception)
         {
             Feedback.Text = "保存失败。请检查目录权限，或点「放弃修改」重新加载。";

@@ -26,10 +26,10 @@ public partial class MainWindow
 
     private async Task ResumeAtLoginAsync(bool login, bool shortcut)
     {
-        if (_polling) return;
-        var epoch = _epoch;
+        using var probe = _connection.TryBeginProbe();
+        if (probe == null) return;
         bool observe = _preferences.ResumeObservationOnLogin;
-        bool StillIdle() => !_closed && !_exit && !_busy && _epoch == epoch && _child == null && _worker == null;
+        bool StillIdle() => !_closed && !_exit && !_busy && probe.IsCurrent && _child == null && _worker == null;
         async Task Connect()
         {
             var status = await Send(new(WorkerAction.Status));
@@ -44,7 +44,6 @@ public partial class MainWindow
                     root, observe, environment.SystemVersion, scope.SplitDefaults, scope.ScopeRevision));
         });
 
-        _polling = true;
         try
         {
             if (!await DesktopSession.NeedsLoginWorkerAsync(login, shortcut, Connect, Eligible, StillIdle)) return;
@@ -65,7 +64,6 @@ public partial class MainWindow
         {
             if (StillIdle()) Status.Text = "未能确认登录时的后台状态，请在「后台与保护」中检查。";
         }
-        finally { _polling = false; }
     }
 
     private async Task CheckUpdatesAsync()

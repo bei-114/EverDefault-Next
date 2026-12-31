@@ -46,7 +46,7 @@ internal static class EntryPoint
     internal static WindowsEnvironment UserEnvironment() =>
         new(scopeSettings: () =>
         {
-            var settings = NextPreferences.Load();
+            var settings = NextPreferences.ReadForScope();
             return (settings.SplitDefaults, settings.ScopeRevision);
         });
 

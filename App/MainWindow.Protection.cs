@@ -236,7 +236,7 @@ public partial class MainWindow
 
     private async Task SendProtection(WorkerRequest request)
     {
-        _epoch++;
+        _connection.BeginCommand();
         await RunAsync("正在等待后台复核…", () => Send(request).GetAwaiter().GetResult(), response =>
         {
             Display(response);

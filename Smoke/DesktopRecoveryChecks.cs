@@ -10,10 +10,25 @@ internal static class DesktopRecoveryChecks
         if (!value) throw new InvalidOperationException("Desktop recovery: " + label);
     }
 
-    public static void Run(MainWindow window)
+    private static void CheckConnection()
     {
-        var polling = new MainWindow.StatusPolling();
+        var polling = new WorkerConnectionState();
         bool Background() => polling.ShouldPoll(runtimeVisible: false, notifications: false);
+        using (var login = polling.TryBeginProbe() ?? throw new InvalidOperationException("Missing login probe."))
+        {
+            Check(login.IsCurrent && !polling.ShouldPoll(true, true), "login excludes timer probes");
+            Check(polling.TryBeginProbe() == null, "no overlapping status or login requests");
+            var command = polling.BeginCommand();
+            Check(!login.IsCurrent && polling.Probing, "command invalidates stale reply without releasing the probe");
+            Check(polling.Generation == command, "command owns current generation");
+        }
+        using (var timer = polling.TryBeginProbe() ?? throw new InvalidOperationException("Missing timer probe."))
+        {
+            Check(timer.IsCurrent, "fresh probe uses the latest generation");
+            polling.BeginCommand();
+            Check(!timer.IsCurrent, "late status and errors cannot replace a command result");
+        }
+        Check(!polling.Probing && Background(), "stale replies do not consume retry budget");
         polling.Missed();
         Check(Background(), "startup timeout gets a second chance");
         polling.Missed();
@@ -30,15 +45,30 @@ internal static class DesktopRecoveryChecks
         Check(!Background(), "offline retries are bounded");
         polling.Received(stopped: true);
         Check(!polling.ShouldPoll(true, true), "explicit stop cancels automatic probes");
+        Check(polling.RestartDelay == null, "explicit stop cancels crash recovery");
         polling.Received();
         Check(Background(), "manual reconnection resumes polling");
+        foreach (int seconds in new[] { 1, 2, 4 })
+        {
+            Check(polling.RestartDelay == TimeSpan.FromSeconds(seconds), "restart backoff");
+            polling.RecordRestart();
+            polling.Received();
+        }
+        Check(polling.RestartDelay == null && Background(), "status replies cannot reset the restart limit");
+        polling.ResetRestarts();
+        Check(polling.RestartDelay == TimeSpan.FromSeconds(1), "new launch resets restart limit");
+    }
+
+    public static void Run(MainWindow window)
+    {
+        CheckConnection();
 
         var change = new Observation(DateTime.UtcNow, Guid.NewGuid(), "demo", true, false, "changed");
         var active = new WorkerStatus(Guid.NewGuid(), "demo", "test", false, 1, 1, 0, 0, 1, 0,
             1, null, [change], AlertSequence: 1, LastAlert: change) { ObservationId = Guid.NewGuid() };
         var blocked = new WorkerStatus(Guid.NewGuid(), null, "test", false, 0, 0, 0, 0, 0, 0,
             0, "2.x 规则范围已变化。", []) { ScopeBlocked = true };
-        var cursor = new MainWindow.AlertCursor();
+        var cursor = new AlertCursor();
         var newer = active with { AlertSequence = 2 };
         cursor.Read(active, false, true, true);
         Check(cursor.Read(newer, false, true, false).Delta == 0, "wait for the shell");

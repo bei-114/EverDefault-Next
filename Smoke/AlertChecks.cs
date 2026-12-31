@@ -10,7 +10,7 @@ internal static class AlertChecks
         var status = new WorkerStatus(Guid.NewGuid(), "version", "test", false, 1, 1, 0, 0, 1, 0,
             2, null, [change], AlertSequence: 2, LastAlert: change) { ObservationId = Guid.NewGuid() };
         var next = status with { Revision = Guid.NewGuid(), AlertSequence = 3 };
-        var cursor = new MainWindow.AlertCursor();
+        var cursor = new AlertCursor();
         void Expect(WorkerStatus? sample, long expected, string label, bool login = false,
             bool enabled = true, bool ready = true)
         {

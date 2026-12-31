@@ -17,34 +17,11 @@ public partial class MainWindow
 
     private readonly HandoverStore _archive = new(WindowsEnvironment.Root);
     private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromSeconds(2) };
-    private readonly StatusPolling _statusPolling = new();
+    private readonly WorkerConnectionState _connection = new();
     private WorkerStatus? _worker;
     private Process? _child;
-    private bool _polling, _closed;
-    private int _attempts, _epoch;
+    private bool _closed;
     private Edition? Selected => Versions.SelectedItem as Edition;
-
-    // A missing pipe reply invalidates the UI immediately, but should not
-    // strand it offline. These probes only request status, never launch a worker.
-    internal sealed class StatusPolling
-    {
-        private int _remaining = 2; // Initial probe plus one retry during startup.
-        private bool _stopped;
-
-        public bool ShouldPoll(bool runtimeVisible, bool notifications) =>
-            !_stopped && (_remaining > 0 || runtimeVisible || notifications);
-
-        public void Received(bool stopped = false)
-        {
-            _stopped = stopped;
-            _remaining = stopped ? 0 : 4; // Next scheduled probe plus three retries.
-        }
-
-        public void Missed()
-        {
-            if (_remaining > 0) _remaining--;
-        }
-    }
 
     private static string EditionName(string id)
     {
@@ -59,7 +36,7 @@ public partial class MainWindow
         _refresh.Tick += async (_, _) =>
         {
             ShowPause();
-            if (!_busy && _statusPolling.ShouldPoll(IsVisible && RuntimeTab.IsChecked == true,
+            if (!_busy && _connection.ShouldPoll(IsVisible && RuntimeTab.IsChecked == true,
                 _preferences.Notifications)) await PollAsync();
         };
         Closed += (_, _) =>
@@ -103,8 +80,8 @@ public partial class MainWindow
 
     private void Display(WorkerStatus? state, bool atLogin = false, bool stopped = false)
     {
-        if (state == null && !stopped) _statusPolling.Missed();
-        else _statusPolling.Received(stopped);
+        if (state == null && !stopped) _connection.Missed();
+        else _connection.Received(stopped);
         var previous = _worker;
         _worker = state;
         SyncVersion(previous, state);
@@ -147,23 +124,22 @@ public partial class MainWindow
 
     private async Task<bool> PollAsync()
     {
-        if (_polling || _closed) return false;
-        _polling = true;
-        var epoch = _epoch;
+        if (_closed) return false;
+        using var probe = _connection.TryBeginProbe();
+        if (probe == null) return false;
+        bool CanApply() => probe.IsCurrent && !_busy && !_closed;
         try
         {
             var status = await Send(new(WorkerAction.Status));
-            if (epoch != _epoch || _busy || _closed) return false;
+            if (!CanApply()) return false;
             Display(status);
-            return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (_closed || epoch != _epoch || _busy) return false;
+            if (!CanApply()) return false;
             Display(null);
-            return true;
         }
-        finally { _polling = false; }
+        return true;
     }
 
     private async void RefreshWorker(object sender, RoutedEventArgs args)
@@ -243,7 +219,7 @@ public partial class MainWindow
     private async Task RunCommand(WorkerRequest request)
     {
         var action = request.Action;
-        _epoch++;
+        _connection.BeginCommand();
         await RunAsync("正在等待后台确认…", () => Send(request).GetAwaiter().GetResult(), response =>
         {
             Display(action == WorkerAction.Stop ? null : response, stopped: action == WorkerAction.Stop);
@@ -260,10 +236,10 @@ public partial class MainWindow
             await PollAsync();
             return;
         }
-        var epoch = ++_epoch;
+        var generation = _connection.BeginCommand();
         if (!Confirm("启动当前用户的独立后台进程？\n\n将恢复上次观察并核对已记住的授权。符合条件的实时保护可能立即修复。关闭窗口后仍会运行，主动停止后台会清除授权。")) return;
-        if (_closed || _busy || _epoch != epoch || _worker != null || _child != null) return;
-        _attempts = 0;
+        if (_closed || _busy || _connection.Generation != generation || _worker != null || _child != null) return;
+        _connection.ResetRestarts();
         await StartBackgroundAsync();
     }
 
@@ -302,7 +278,7 @@ public partial class MainWindow
 
     private async Task StartBackgroundAsync(bool atLogin = false)
     {
-        _epoch++;
+        _connection.BeginCommand();
         await RunAsync("正在启动观察进程…", ConnectBackground, result =>
         {
             TrackChild(result.child);
@@ -320,7 +296,7 @@ public partial class MainWindow
             Status.Text = "后台状态已变化，请核对规则后重试。";
             return;
         }
-        _epoch++;
+        _connection.BeginCommand();
         Process? started = null;
         await RunAsync("正在连接后台并核对规则…", () =>
         {
@@ -343,7 +319,7 @@ public partial class MainWindow
         });
         if (started != null)
         {
-            _attempts = 0;
+            _connection.ResetRestarts();
             TrackChild(started);
         }
         await PollAsync();
@@ -357,15 +333,16 @@ public partial class MainWindow
             var failed = _child.ExitCode != 0;
             _child.Dispose();
             _child = null;
-            if (!failed || _attempts >= 3) { await PollAsync(); return; }
-            var epoch = _epoch;
+            if (!failed || _connection.RestartDelay is not { } delay) { await PollAsync(); return; }
+            var generation = _connection.Generation;
             Status.Text = "后台意外退出，正在尝试恢复…";
-            await Task.Delay(TimeSpan.FromSeconds(1 << _attempts));
+            await Task.Delay(delay);
             if (await DesktopSession.ShouldRestartAsync(
-                () => !_closed && !_exit && _epoch == epoch && _child == null,
-                () => _busy || _polling, PollAsync, () => _worker == null, () => Task.Delay(250)))
+                () => !_closed && !_exit && _connection.Generation == generation && _child == null &&
+                    _connection.RestartDelay != null,
+                () => _busy || _connection.Probing, PollAsync, () => _worker == null, () => Task.Delay(250)))
             {
-                _attempts++;
+                _connection.RecordRestart();
                 await StartBackgroundAsync();
             }
         });

@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace EverDefault.Next.Desktop;
 
-/// <summary>仅保存桌面偏好。规则库、后台状态与登录启动均独立管理。</summary>
+/// <summary>桌面偏好中的分工设置也用于核对后台权限。规则库与登录快捷方式独立管理。</summary>
 public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = false, bool Notifications = false)
 {
     public bool HideOnLogin { get; init; }
@@ -27,21 +27,46 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
         return Path.Combine(directory, "preferences.json");
     }
 
+    private const int MaxBytes = 64 * 1024;
+    private static readonly JsonSerializerOptions ReadOptions = new()
+    {
+        AllowDuplicateProperties = false,
+        PropertyNameCaseInsensitive = true
+    };
+
+    // The desktop can still open with defaults. Never treat that fallback as
+    // evidence of exclusive ownership or permission to overwrite the file.
     public static NextPreferences Load(string? directory = null)
     {
-        try
+        try { return ReadForScope(directory); }
+        // Even if a locked legacy file becomes readable before the user saves,
+        // its missing revision (Guid.Empty) must not match this fallback draft.
+        catch (InvalidDataException) { return new() { Revision = Guid.NewGuid() }; }
+    }
+
+    internal static NextPreferences ReadForScope(string? directory = null)
+    {
+        for (int attempt = 0; ; attempt++)
         {
-            var path = Location(directory);
-            if (!File.Exists(path)) return new();
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (file.Length > 65536) return new();
-            var saved = JsonSerializer.Deserialize<NextPreferences>(file) ?? new();
-            return saved.Updates is { IsValid: true } ? saved : saved with { Updates = new() };
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
-                                       or System.Security.SecurityException)
-        {
-            return new();
+            try
+            {
+                using var file = new FileStream(Location(directory), FileMode.Open, FileAccess.Read,
+                    FileShare.Read | FileShare.Delete);
+                if (file.Length is 0 or > MaxBytes) throw new JsonException();
+                var saved = JsonSerializer.Deserialize<NextPreferences>(file, ReadOptions) ?? throw new JsonException();
+                return saved.Updates is { IsValid: true } ? saved : saved with { Updates = new() };
+            }
+            catch (FileNotFoundException) { return new(); }
+            catch (DirectoryNotFoundException) { return new(); }
+            catch (IOException ex) when (attempt < 3 && (ex.HResult & 0xffff) is 32 or 33)
+            {
+                Thread.Sleep(10 << attempt);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+                                            or System.Security.SecurityException)
+            {
+                throw new InvalidDataException("无法核实桌面设置。请检查 preferences.json 是否完整可读，再重新加载。", ex);
+            }
         }
     }
 
@@ -50,7 +75,7 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
         var path = Location(directory);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var lease = Acquire(path) ?? throw new IOException("其他窗口正在保存设置，请稍后重试。");
-        var saved = Load(directory);
+        var saved = ReadForScope(directory);
         if (saved.Revision != Revision)
             throw new IOException("偏好已更改，请重新打开设置。");
         var next = this with { ScopeRevision = saved.SplitDefaults == SplitDefaults
@@ -67,7 +92,7 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
         if (!File.Exists(path)) return null;
         using var lease = Acquire(path);
         if (lease == null) return null;
-        var saved = Load(directory);
+        var saved = ReadForScope(directory);
         if (!saved.Updates.IsDue(utc)) return null;
         var next = saved with { Updates = saved.Updates.Begin(utc) };
         next.Write(path);
@@ -82,7 +107,7 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
         if (!File.Exists(path) || startUtc.Kind != DateTimeKind.Utc || utc.Kind != DateTimeKind.Utc) return null;
         using var lease = Acquire(path);
         if (lease == null) return null;
-        var saved = Load(directory);
+        var saved = ReadForScope(directory);
         if (!saved.Updates.Pending || saved.Updates.LastAttemptUtc != startUtc) return null;
         var next = saved with { Updates = saved.Updates.Complete(utc, result, out bool announce) };
         next.Write(path);
@@ -108,7 +133,11 @@ public sealed record NextPreferences(bool DarkMode = false, bool CloseToTray = f
         try
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
                 JsonSerializer.Serialize(file, copy);
+                if (file.Length > MaxBytes) throw new InvalidDataException("设置过大，未覆盖原文件。");
+                file.Flush(flushToDisk: true);
+            }
             File.Move(temp, path, overwrite: true);
             Revision = copy.Revision;
         }

@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.IO.Pipes;
-using System.Text.Json;
 using EverDefault.Core.Model;
 using EverDefault.Next.Desktop;
 using WinRegistry = Microsoft.Win32.Registry;
@@ -9,8 +7,7 @@ using WinRegistry = Microsoft.Win32.Registry;
 namespace EverDefault.Next.Smoke;
 
 // Production paths, production pipes. Run on a separate, empty, disposable VM only.
-// The old worker registers watchers but its execution gate stays OFF throughout.
-// No 2.x mutation/run commands, installation, startup changes or real associations.
+// Stock 2.x never executes default-app rules. Only disposable preferences are restored.
 internal static class CoexistenceProbe
 {
     private static void Require(bool condition, string reason)
@@ -18,7 +15,7 @@ internal static class CoexistenceProbe
         if (!condition) throw new InvalidOperationException(reason);
     }
 
-    public static void Run(string next, string legacy)
+    public static void Run(string next, string legacy, string sandbox)
     {
         Require(OperatingSystem.IsWindows() &&
             Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
@@ -33,6 +30,8 @@ internal static class CoexistenceProbe
             "Expected two unused profiles and no running workers.");
         Require(Path.GetFileName(next) == "EverDefault.Next.exe" &&
             Path.GetFileName(legacy) == "EverDefault.Service.exe" &&
+            Path.GetFileName(sandbox) == "EverDefault.Service.exe" &&
+            !Path.GetFullPath(sandbox).Equals(Path.GetFullPath(legacy), StringComparison.OrdinalIgnoreCase) &&
             FileVersionInfo.GetVersionInfo(legacy).FileVersion == "2.1.0.0", "Unexpected worker build.");
 
         string token = "edn" + Guid.NewGuid().ToString("N")[..8];
@@ -62,16 +61,20 @@ internal static class CoexistenceProbe
         var version = writer.Save(book);
         var archive = new HandoverStore(root);
         var staging = Directory.CreateTempSubdirectory("pair-");
-        string Export(string name, bool overlap)
+        using var fixture = new RestoreFixture();
+        fixture.Prepare(groups);
+        string Export(string name, IReadOnlyList<RuleBase> rules, bool active = false)
         {
-            var data = RuleBook.New() with { Rules = overlap ? book.Rules : groups };
-            data.Settings!.CheckForUpdates = data.Settings.MonitoringEnabled = false;
+            var data = RuleBook.New() with { Rules = rules };
+            data.Settings!.CheckForUpdates = false;
+            data.Settings.MonitoringEnabled = active;
             string path = Path.Combine(staging.FullName, name);
             archive.Export(writer.Save(data), path);
             return path;
         }
-        string source = Export("defaults", false);
-        string mixed = Export("mixed", true);
+        string source = Export("defaults", groups);
+        string mixed = Export("mixed", book.Rules);
+        string ordinary = Export("ordinary", fixture.Preferences, active: true);
         Directory.CreateDirectory(folder);
         string[] files = ["settings.json", "rules.json", "baselines.json"];
         foreach (var file in files) File.Copy(Path.Combine(source, file), Path.Combine(folder, file));
@@ -89,7 +92,7 @@ internal static class CoexistenceProbe
         {
             using var key = WinRegistry.CurrentUser.CreateSubKey(subKey);
             key.SetValue("Theme", "light");
-            using var worker = Launch(next, "--worker");
+            using var worker = LegacyWorker.Launch(next, "--worker");
             try
             {
                 WorkerStatus Read() => Call(new(WorkerAction.Status));
@@ -131,7 +134,7 @@ internal static class CoexistenceProbe
                 }
 
                 var idle = Wait(s => s.Version == null, "startup");
-                WithLegacy(legacy, groups, false, () =>
+                LegacyWorker.Exercise(legacy, groups, () =>
                 {
                     var denied = Send(new(WorkerAction.Activate, idle.Revision, version));
                     Require(denied.Error != null && denied.Status is { Version: null, Watchers: 0, Checks: 0 },
@@ -149,7 +152,7 @@ internal static class CoexistenceProbe
                 });
                 VerifyFiles(source);
                 Change("dark");
-                WithLegacy(legacy, groups, false, () =>
+                LegacyWorker.Exercise(legacy, groups, () =>
                 {
                     Change("light");
                     Change("dark");
@@ -161,21 +164,53 @@ internal static class CoexistenceProbe
                 });
                 VerifyFiles(source);
 
+                // Same six default groups on disk. Only the fixture host maps their
+                // 38 targets to ordinary, volatile application preferences.
+                var session = Read().ObservationId;
+                LegacyWorker.Exercise(sandbox, groups, () =>
+                {
+                    fixture.Round(1, () => Change("dark"));
+                    fixture.Round(2, () => Change("light"));
+                    var state = Read();
+                    VerifySplit(state);
+                    Require(state.ObservationId == session && state.AlertSequence == 4,
+                        "Next lost its session or reacted to someone else's preference.");
+                    VerifyFiles(source);
+                    Console.WriteLine("Restore: Next stayed active, 6 groups excluded, 1 additional difference alert.");
+                }, sandbox: true, repairs: 76);
+
                 // Simulate a conflicting library only after the owner has exited.
                 File.Copy(Path.Combine(mixed, "rules.json"), Path.Combine(folder, "rules.json"), overwrite: true);
-                WithLegacy(legacy, groups, true, () =>
+                LegacyWorker.Exercise(legacy, book.Rules, () =>
                 {
                     var stopped = Wait(s => s.ScopeBlocked, "overlap");
                     Require(stopped is { Version: null, Watchers: 0, Notice: not null, Protection.Armed.Length: 0 },
                         "Mixed 2.x scope did not stop Next.");
                     VerifyFiles(mixed);
                 });
+                VerifyFiles(mixed);
+                // Independent control: stock 2.x receives only ordinary preferences,
+                // with its execution switch on. A shared preference scope must block Next.
+                Call(new(WorkerAction.Activate, Read().Revision, version));
+                VerifySplit(Wait(s => s.Recent.Count > 0, "re-arm"));
+                foreach (var file in files) File.Copy(Path.Combine(ordinary, file), Path.Combine(folder, file), true);
+                LegacyWorker.Exercise(legacy, fixture.Preferences, () =>
+                {
+                    fixture.Round(1, () =>
+                    {
+                        var stopped = Wait(s => s.ScopeBlocked, "ordinary overlap");
+                        Require(stopped is { Version: null, Watchers: 0, Protection.Armed.Length: 0 },
+                            "Next did not yield to stock preference protection.");
+                    });
+                    VerifyFiles(ordinary);
+                    Console.WriteLine("Restore: stock 2.1.0 restored ordinary preferences, Next released ownership.");
+                }, repairs: 38);
                 Call(new(WorkerAction.Stop, Read().Revision));
                 Require(worker.WaitForExit(10000) && worker.ExitCode == 0, "Next shutdown failed.");
-                VerifyFiles(mixed);
+                VerifyFiles(ordinary);
                 Console.WriteLine("Coexist: overlap stopped Next. Both profiles verified, workers exited cleanly.");
             }
-            finally { TerminateIfRunning(worker); }
+            finally { LegacyWorker.TerminateIfRunning(worker); }
         }
         finally { WinRegistry.CurrentUser.DeleteSubKey(subKey, throwOnMissingSubKey: false); }
     }
@@ -190,90 +225,4 @@ internal static class CoexistenceProbe
             throw new InvalidOperationException(request.Action + ": " + result.Error);
     }
 
-    private static Process Launch(string path, string args, bool input = false) =>
-        Process.Start(new ProcessStartInfo(Path.GetFullPath(path), args)
-        {
-            WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(path))!,
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = input
-        }) ?? throw new InvalidOperationException("Worker launch failed.");
-
-    private static void TerminateIfRunning(Process child)
-    {
-        if (child.HasExited) return;
-        child.Kill();
-        child.WaitForExit(5000);
-    }
-
-    private static void WithLegacy(string executable, DefaultAppRule[] groups, bool overlap, Action exercise)
-    {
-        // --parent is the 2.x console worker's normal lifetime contract. Give it a
-        // dedicated parent so it can shut down gracefully while Next stays alive.
-        using var parent = Launch(Path.Combine(AppContext.BaseDirectory, "Next.Smoke.exe"), "--hold-parent", true);
-        using var child = Launch(executable, "--console --parent " + parent.Id);
-        try
-        {
-            var status = QueryLegacy("getStatus").GetAwaiter().GetResult();
-            VerifyStatus(status, overlap);
-            var catalog = QueryLegacy("getRules").GetAwaiter().GetResult();
-            var rows = catalog.GetProperty("Rules").EnumerateArray().ToDictionary(r => r.GetProperty("Id").GetGuid());
-            Require(rows.Count == (overlap ? 7 : 6) && catalog.GetProperty("Conflicts").GetArrayLength() == 0 &&
-                rows.Values.All(r => r.GetProperty("Enabled").GetBoolean() && r.GetProperty("Action").GetInt32() == 0),
-                "2.x did not load the expected log-only library.");
-            foreach (var group in groups)
-            {
-                var row = rows[group.Id];
-                Require(row.GetProperty("Extensions").EnumerateArray().Select(x => x.GetString()).SequenceEqual(group.Extensions) &&
-                    row.GetProperty("Protocols").EnumerateArray().Select(x => x.GetString()).SequenceEqual(group.Protocols),
-                    "2.x association list mismatch.");
-            }
-            Console.WriteLine($"Coexist: 2.1.0 loaded 6 groups (35 extensions + 3 protocols), {rows.Count} total rules, " +
-                $"{status.GetProperty("ActiveWatchers")} registrations, execution disabled.");
-            exercise();
-            var after = QueryLegacy("getStatus").GetAwaiter().GetResult();
-            VerifyStatus(after, overlap);
-            Require(!child.HasExited && status.GetProperty("StartedUtc").GetString() == after.GetProperty("StartedUtc").GetString() &&
-                status.GetProperty("RulesRevision").GetInt32() == after.GetProperty("RulesRevision").GetInt32(),
-                "Unexpected legacy restart or reload.");
-            parent.StandardInput.Close();
-            Require(parent.WaitForExit(5000) && child.WaitForExit(12000) && child.ExitCode == 0,
-                "Legacy did not stop with its parent.");
-        }
-        finally
-        {
-            TerminateIfRunning(parent);
-            TerminateIfRunning(child);
-        }
-    }
-
-    private static void VerifyStatus(JsonElement state, bool overlap)
-    {
-        Require(state.GetProperty("Running").GetBoolean() && !state.GetProperty("MonitoringEnabled").GetBoolean() &&
-            state.GetProperty("HostMode").GetInt32() == 0 && state.GetProperty("RuleCount").GetInt32() == (overlap ? 7 : 6) &&
-            state.GetProperty("ActiveWatchers").GetInt32() > 0 && state.GetProperty("BlockedCount").GetInt32() == 0 &&
-            state.GetProperty("FailedCount").GetInt32() == 0, "Unexpected 2.x console state.");
-    }
-
-    // Read-only subset of the v1 IPC framing. Deserialize as JSON data only.
-    private static async Task<JsonElement> QueryLegacy(string command)
-    {
-        Require(command is "getStatus" or "getRules", "Unexpected legacy command.");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var token = timeout.Token;
-        using var pipe = new NamedPipeClientStream(".", "EverDefault.Service.v1", PipeDirection.InOut,
-            PipeOptions.Asynchronous, System.Security.Principal.TokenImpersonationLevel.Identification);
-        await pipe.ConnectAsync(15000, token);
-        var request = JsonSerializer.SerializeToUtf8Bytes(new { Command = command });
-        await pipe.WriteAsync(BitConverter.GetBytes(request.Length), token);
-        await pipe.WriteAsync(request, token);
-        await pipe.FlushAsync(token);
-        byte[] header = new byte[4];
-        await pipe.ReadExactlyAsync(header, token);
-        int size = BitConverter.ToInt32(header);
-        Require(size is > 0 and <= 1024 * 1024, "Invalid legacy reply.");
-        byte[] body = new byte[size];
-        await pipe.ReadExactlyAsync(body, token);
-        var reply = JsonSerializer.Deserialize<JsonElement>(body);
-        Require(reply.GetProperty("Success").GetBoolean(), "2.x rejected " + command);
-        return JsonSerializer.Deserialize<JsonElement>(reply.GetProperty("Payload").GetString()!);
-    }
 }

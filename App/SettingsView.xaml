@@ -27,7 +27,7 @@
         <TextBlock DockPanel.Dock="Top" Margin="0,0,0,14" Style="{StaticResource Heading}" Text="设置" />
         <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" MinWidth="92" Content="保存设置" ToolTip="Ctrl+S"
+                <Button x:Name="SaveButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" MinWidth="92" Content="保存设置" ToolTip="Ctrl+S"
                         Click="OnSave" />
                 <Button x:Name="Reset" DockPanel.Dock="Right" Margin="8,0" Content="放弃修改" Click="OnReset" />
                 <TextBlock x:Name="Feedback" Style="{StaticResource Hint}" VerticalAlignment="Center"

@@ -80,6 +80,10 @@ public sealed class WindowsEnvironment(bool service = false, Func<bool>? splitDe
             return WorkerScope.InspectOnce(running, split,
                 string.IsNullOrEmpty(common) ? null : Path.Combine(common, "EverDefault")) with { ScopeRevision = revision };
         }
+        catch (InvalidDataException)
+        {
+            return new(false, "无法核实 Next 的分工设置。请检查 preferences.json 是否完整可读，再重新启用。");
+        }
         catch (Exception e) when (e is not OutOfMemoryException) { return WorkerScope.Unknown; }
     }
 
