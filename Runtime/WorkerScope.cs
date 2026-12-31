@@ -17,6 +17,9 @@ public readonly record struct WorkerScope(bool SplitDefaults, string? BlockReaso
     internal ScopeKey Key => new(SplitDefaults, ScopeRevision);
     public static WorkerScope Conflict => new(false, "检测到 2.x 后台。请先停止旧后台，或到设置开启「与 2.x 分工」。");
     public static WorkerScope Unknown => new(false, "无法确认 2.x 后台状态，未启用 Next。");
+    public static bool HasTargets(PreviewData data, bool split) =>
+        data.Rules.Any(rule => rule.Enabled && !(split && rule is EverDefault.Core.Model.DefaultAppRule));
+
     public void EnsureAllowed()
     {
         if (BlockReason != null) throw new InvalidOperationException(BlockReason);

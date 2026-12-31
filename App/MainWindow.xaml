@@ -49,7 +49,7 @@
                                    VerticalAlignment="Center" Margin="9,0,14,0" />
                         <Border Width="1" Height="18" Background="{DynamicResource CardBorderBrush}" />
                         <Border Background="{DynamicResource AccentSubtleBrush}" CornerRadius="4" Padding="8,3" Margin="14,0">
-                            <TextBlock Text="Preview 13" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
+                            <TextBlock Text="Preview 14" FontSize="12" Foreground="{DynamicResource AccentTextBrush}" />
                         </Border>
                     </StackPanel>
                 </DockPanel>
@@ -65,32 +65,18 @@
                     <DockPanel LastChildFill="False">
                         <StackPanel DockPanel.Dock="Top">
                             <TextBlock Text="工作区" FontWeight="SemiBold" Margin="12,4,0,8" Style="{StaticResource Hint}" />
-                            <RadioButton x:Name="HomeTab" GroupName="Navigation" Style="{StaticResource NavItem}"
-                                         AutomationProperties.Name="主页" Checked="Navigate">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE80F;" Style="{StaticResource Glyph}" />
-                                    <TextBlock Text="主页" />
-                                </StackPanel>
-                            </RadioButton>
                             <RadioButton x:Name="ResultsTab" GroupName="Navigation" Style="{StaticResource NavItem}"
-                                         AutomationProperties.Name="规则库" Checked="Navigate">
+                                         AutomationProperties.Name="我的规则" Checked="Navigate">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE9D5;" Style="{StaticResource Glyph}" />
-                                    <TextBlock Text="规则库" />
+                                    <TextBlock Text="我的规则" />
                                 </StackPanel>
                             </RadioButton>
-                            <RadioButton x:Name="RuntimeTab" GroupName="Navigation" Style="{StaticResource NavItem}"
-                                         AutomationProperties.Name="后台与保护" Checked="Navigate">
+                            <RadioButton x:Name="HomeTab" GroupName="Navigation" Style="{StaticResource NavItem}"
+                                         AutomationProperties.Name="添加规则" Checked="Navigate">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE9D9;" />
-                                    <TextBlock Text="后台与保护" />
-                                </StackPanel>
-                            </RadioButton>
-                            <RadioButton x:Name="StorageTab" GroupName="Navigation" Style="{StaticResource NavItem}"
-                                         AutomationProperties.Name="本机副本" Checked="Navigate">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}" />
-                                    <TextBlock Text="本机副本" />
+                                    <TextBlock Text="&#xE710;" Style="{StaticResource Glyph}" />
+                                    <TextBlock Text="添加规则" />
                                 </StackPanel>
                             </RadioButton>
                             <RadioButton x:Name="ActivityTab" GroupName="Navigation" Style="{StaticResource NavItem}"
@@ -98,6 +84,21 @@
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Style="{StaticResource Glyph}" Text="&#xE81C;" />
                                     <TextBlock Text="活动记录" />
+                                </StackPanel>
+                            </RadioButton>
+                            <TextBlock Text="管理" FontWeight="SemiBold" Margin="12,22,0,8" Style="{StaticResource Hint}" />
+                            <RadioButton x:Name="StorageTab" GroupName="Navigation" Style="{StaticResource NavItem}"
+                                         AutomationProperties.Name="备份与历史" Checked="Navigate">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE8F1;" Style="{StaticResource Glyph}" />
+                                    <TextBlock Text="备份与历史" />
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="RuntimeTab" GroupName="Navigation" Style="{StaticResource NavItem}"
+                                         AutomationProperties.Name="后台与保护" Checked="Navigate">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE9D9;" />
+                                    <TextBlock Text="后台与保护" />
                                 </StackPanel>
                             </RadioButton>
                             <RadioButton x:Name="SettingsTab" GroupName="Navigation" Style="{StaticResource NavItem}"
@@ -111,10 +112,10 @@
                         <StackPanel DockPanel.Dock="Bottom" Margin="12,0,4,6">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE72E;" Style="{StaticResource Glyph}" Foreground="{DynamicResource AccentTextBrush}" />
-                                <TextBlock x:Name="SideMode" Text="离线预览" FontWeight="SemiBold" />
+                                <TextBlock x:Name="SideMode" Text="未连接后台" FontWeight="SemiBold" />
                             </StackPanel>
                             <TextBlock Style="{StaticResource Hint}" Margin="0,7,0,0" FontSize="12"
-                                       Text="启用时自动连接后台&#x0a;修复前确认目标" />
+                                       Text="观察只检查变化&#x0a;自动还原需授权" />
                         </StackPanel>
                     </DockPanel>
                 </Border>
@@ -138,67 +139,74 @@
                     <ScrollViewer x:Name="HomePage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
                             <DockPanel>
-                                <Button Content="打开最新版本" DockPanel.Dock="Right" Click="OnLatest" />
-                                <TextBlock Text="我的规则" Style="{StaticResource Heading}" />
+                                <Button DockPanel.Dock="Right" Content="查看我的规则" Click="OnLatest" />
+                                <TextBlock Text="想管理什么？" Style="{StaticResource Heading}" />
                             </DockPanel>
-                            <TextBlock x:Name="HomeSummary" Margin="0,5,0,16" Style="{StaticResource Hint}"
-                                       Text="从这里添加规则，保存后可在规则库直接启用观察或保护。" />
-                            <Border Style="{StaticResource CardPanel}" Padding="20" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <TextBlock Text="添加规则" Style="{StaticResource SectionHeader}" />
-                                    <TextBlock Text="应用偏好可授权自动还原。默认应用仅检测变化，需在 Windows 中手动改回。" Style="{StaticResource Hint}" Margin="0,5,0,13" />
-                                    <WrapPanel>
-                                        <Button Content="保护应用偏好" Click="AddPreference" Style="{StaticResource Primary}" />
-                                        <Button Content="观察默认应用" Click="OnAdopt" Margin="8,0,0,0" />
-                                        <Button Content="管理资源管理器入口" Click="OnExplorer" Margin="8,0,0,0" />
-                                        <Button Content="自定义规则" Click="OnAdd" Margin="8,0,0,0" />
-                                    </WrapPanel>
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource CardPanel}" Padding="20">
+                            <TextBlock x:Name="HomeSummary" Margin="0,6,0,20" Style="{StaticResource Hint}"
+                                       Text="选择要管理的设置。Next 会自动连接后台，自动还原需要你逐条授权。" />
+                            <Border Style="{StaticResource CardPanel}" Margin="0,0,0,12" Padding="20,18" MinHeight="104">
                                 <DockPanel>
-                                    <Border DockPanel.Dock="Left" Margin="0,1,20,0" VerticalAlignment="Top"
-                                            Width="58" Height="58" CornerRadius="12" Background="{DynamicResource AccentSubtleBrush}">
-                                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE8A5;" FontSize="27" Margin="0"
+                                    <Border DockPanel.Dock="Left" Margin="0,0,18,0" Width="46" Height="46" VerticalAlignment="Center"
+                                            CornerRadius="10" Background="{DynamicResource SuccessSubtleBrush}">
+                                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE72E;" FontSize="21" Margin="0"
+                                                   HorizontalAlignment="Center" Foreground="{DynamicResource SuccessBrush}" />
+                                    </Border>
+                                    <Button DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="122" Margin="18,0,0,0"
+                                            Content="保护应用偏好" Click="AddPreference" Style="{StaticResource Primary}" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="应用偏好" FontSize="17" FontWeight="SemiBold" />
+                                            <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12"
+                                                       Foreground="{DynamicResource SuccessBrush}" Text="可自动还原" />
+                                        </StackPanel>
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="应用的主题、布局等设置被改动时，按你确认的值改回。" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <Border Style="{StaticResource CardPanel}" Margin="0,0,0,12" Padding="20,18" MinHeight="104">
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Left" Margin="0,0,18,0" Width="46" Height="46" VerticalAlignment="Center"
+                                            CornerRadius="10" Background="{DynamicResource AccentSubtleBrush}">
+                                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE8A5;" FontSize="21" Margin="0"
                                                    HorizontalAlignment="Center" Foreground="{DynamicResource AccentTextBrush}" />
                                     </Border>
-                                    <StackPanel>
-                                        <TextBlock Text="从备份开始" FontSize="17" FontWeight="SemiBold" />
-                                        <TextBlock Style="{StaticResource Hint}" Margin="0,7,0,17"
-                                                   Text="打开 Next 或 2.x 导出的 JSON，检查冲突和需要复核的操作。" />
+                                    <Button DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="122" Margin="18,0,0,0"
+                                            Content="选择默认应用" Click="OnAdopt" />
+                                    <StackPanel VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">
-                                            <Button Style="{StaticResource Primary}" Content="选择 JSON 文件" Click="OnOpenFile"
-                                                    ToolTip="打开 2.x 导出的 JSON 文件 (Ctrl+O)" />
-                                            <Button Style="{StaticResource Quiet}" Content="查看示例规则" Margin="10,0,0,0" Click="OnDemo" />
+                                            <TextBlock Text="默认应用" FontSize="17" FontWeight="SemiBold" />
+                                            <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12"
+                                                       Foreground="{DynamicResource AccentTextBrush}" Text="仅观察" />
                                         </StackPanel>
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="检查文件和链接由哪个应用打开。发现变化后，带你去 Windows 设置改回。" />
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
-                            <TextBlock Text="其他来源" Style="{StaticResource SectionHeader}" Margin="0,22,0,10" />
-                            <Border Style="{StaticResource CardPanel}" Padding="20,18">
+                            <Border Style="{StaticResource CardPanel}" Margin="0,0,0,12" Padding="20,18" MinHeight="104">
                                 <DockPanel>
-                                    <Button DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="100"
-                                            Margin="12,0,0,0" Content="选择文件夹" Click="OnOpenFolder" />
-                                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE838;" FontSize="20"
-                                               Margin="0,0,18,0" Foreground="{DynamicResource AccentTextBrush}" />
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource SectionHeader}" Text="离线数据目录" />
-                                        <TextBlock Style="{StaticResource Hint}" Text="选择含 rules.json 的备份文件夹，一并检查其中的设置和基线。" />
+                                    <Border DockPanel.Dock="Left" Margin="0,0,18,0" Width="46" Height="46" VerticalAlignment="Center"
+                                            CornerRadius="10" Background="{DynamicResource AccentSubtleBrush}">
+                                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE8B7;" FontSize="21" Margin="0"
+                                                   HorizontalAlignment="Center" Foreground="{DynamicResource AccentTextBrush}" />
+                                    </Border>
+                                    <Button DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="122" Margin="18,0,0,0"
+                                            Content="管理入口" Click="OnExplorer" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="资源管理器" FontSize="17" FontWeight="SemiBold" />
+                                            <TextBlock Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12"
+                                                       Foreground="{DynamicResource AccentTextBrush}" Text="手动管理" />
+                                        </StackPanel>
+                                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="查看「此电脑」和桌面上的入口，选择要观察、移除或恢复的项目。" />
                                     </StackPanel>
                                 </DockPanel>
                             </Border>
-                            <Border Style="{StaticResource CardPanel}" Padding="20,18" Margin="0,10,0,0">
-                                <DockPanel>
-                                    <Button DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="100"
-                                            Margin="12,0,0,0" Content="重新打开" Click="OnLoad" />
-                                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE81C;" FontSize="20"
-                                               Margin="0,0,18,0" Foreground="{DynamicResource AccentTextBrush}" />
-                                    <StackPanel>
-                                        <TextBlock Style="{StaticResource SectionHeader}" Text="上次保存的副本" />
-                                        <TextBlock Style="{StaticResource Hint}" Text="从本机重新载入最近一次手动保存的内容，按当前时间检查。" />
-                                    </StackPanel>
-                                </DockPanel>
-                            </Border>
+                            <TextBlock Text="其他方式" Style="{StaticResource SectionHeader}" Margin="0,8,0,8" />
+                            <WrapPanel>
+                                <Button Content="从备份导入…" Click="OnOpenFile" />
+                                <Button Content="查看示例规则" Click="OnDemo" Margin="8,0,0,0" />
+                                <Button Content="自定义规则…" Click="OnAdd" Margin="8,0,0,0" />
+                            </WrapPanel>
                         </StackPanel>
                     </ScrollViewer>
 
@@ -220,25 +228,36 @@
                                             <MenuItem Header="从资源管理器添加…" Click="OnExplorer" />
                                             <MenuItem Header="合并 JSON 规则…" Click="OnMerge" />
                                             <Separator />
-                                            <MenuItem x:Name="ToggleObservation" Header="关闭版本观察" Click="OnToggleObservation" />
-                                            <MenuItem x:Name="ToggleLibraryPause" Header="暂停版本一小时" Click="OnLibraryPause" />
+                                            <MenuItem x:Name="ToggleObservation" Header="禁止观察这组规则" Click="OnToggleObservation" />
+                                            <MenuItem x:Name="ToggleLibraryPause" Header="全部暂停 1 小时" Click="OnLibraryPause" />
                                             <Separator />
                                             <MenuItem Header="导出 JSON 规则…" Click="OnExportJson" />
                                             <MenuItem Header="导出检查报告…" InputGestureText="Ctrl+E" Click="OnExport" />
-                                            <MenuItem Header="保存本机副本…" InputGestureText="Ctrl+S" Click="OnSave" />
+                                            <MenuItem Header="保存预览副本…" InputGestureText="Ctrl+S" Click="OnSave" />
                                         </ContextMenu>
                                     </Button.ContextMenu>
                                 </Button>
-                                <Button Content="添加规则" Click="OnAdd" Margin="8,0,0,0" />
-                                <Button x:Name="UseLibrary" Content="保存为版本" Click="OnUseLibrary" Style="{StaticResource Primary}" Margin="8,0,0,0" />
+                                <Button Content="添加规则" Click="ChooseRule" Margin="8,0,0,0" />
+                                <Button x:Name="UseLibrary" Content="保存到本机" Click="OnUseLibrary" Style="{StaticResource Primary}" Margin="8,0,0,0" />
                             </StackPanel>
                             <StackPanel>
-                                <TextBlock Text="规则库" Style="{StaticResource Heading}" />
+                                <TextBlock x:Name="RulesHeading" Text="我的规则" Style="{StaticResource Heading}" />
                                 <TextBlock x:Name="Summary" Margin="0,4,0,0" Foreground="{DynamicResource TextSecondaryBrush}"
                                            TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                             </StackPanel>
                         </DockPanel>
-                        <UniformGrid Grid.Row="1" Rows="1" Margin="0,16,0,14">
+                        <StackPanel Grid.Row="1">
+                            <Border x:Name="WorkspaceBanner" Background="{DynamicResource AccentSubtleBrush}"
+                                    CornerRadius="6" Margin="0,12,0,0" Padding="12,6" Visibility="Collapsed">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" x:Name="ReturnToRules" Click="OnLatest" Style="{StaticResource Quiet}"
+                                            Foreground="{DynamicResource AccentTextBrush}" Content="查看运行中的规则" />
+                                    <Button DockPanel.Dock="Right" x:Name="ReviewSaved" Click="OnSavedDraft" Style="{StaticResource Quiet}"
+                                            Foreground="{DynamicResource AccentTextBrush}" Content="查看最近保存" />
+                                    <TextBlock x:Name="WorkspaceHint" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                </DockPanel>
+                            </Border>
+                        <UniformGrid Rows="1" Margin="0,14,0,12">
                             <RadioButton x:Name="AllFilter" Tag="全部规则" GroupName="Filter" Checked="OnFilter" Margin="0,0,6,0"
                                          Style="{StaticResource Metric}" AutomationProperties.Name="全部规则" />
                             <RadioButton x:Name="AttentionFilter" Tag="需处理" GroupName="Filter" Checked="OnFilter" Margin="3,0,3,0"
@@ -249,6 +268,7 @@
                             <RadioButton x:Name="OffFilter" Tag="暂停或停用" GroupName="Filter" Checked="OnFilter" Margin="6,0,0,0"
                                          Style="{StaticResource Metric}" AutomationProperties.Name="暂停或停用" />
                         </UniformGrid>
+                        </StackPanel>
                         <Expander x:Name="Warnings" Grid.Row="2" Visibility="Collapsed" Margin="0,0,0,12" Padding="8"
                                   Background="{DynamicResource WarningSubtleBrush}" Foreground="{DynamicResource WarningBrush}">
                             <ScrollViewer MaxHeight="82" VerticalScrollBarVisibility="Auto">
@@ -393,7 +413,7 @@
                                 <TextBlock Text="后台与保护" Style="{StaticResource Heading}" />
                             </DockPanel>
                             <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,14"
-                                       Text="启用版本默认只观察。普通用户后台重启时只恢复已记住的授权。暂停、切换版本或手动停止后台会清除所有授权。" />
+                                       Text="在「我的规则」中开始观察即可自动连接。暂停、替换规则或手动停止后台会清除保护授权。" />
                             <Border Style="{StaticResource CardPanel}">
                                 <StackPanel>
                                     <DockPanel>
@@ -404,7 +424,7 @@
                                         <TextBlock x:Name="WorkerTitle" Style="{StaticResource SectionHeader}" Text="等待启动" />
                                     </DockPanel>
                                     <TextBlock x:Name="WorkerMetrics" Style="{StaticResource Hint}" Margin="0,6,0,0"
-                                               Text="启动后台后，可启用已归档的版本。" />
+                                               Text="在「我的规则」中选择要观察或保护的设置。" />
                                     <TextBlock x:Name="WorkerNotice" Visibility="Collapsed" Margin="0,6,0,0"
                                                Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" />
                                     <WrapPanel Margin="0,12,0,0">
@@ -413,25 +433,8 @@
                                         <Button x:Name="PauseWorker" Content="暂停" Margin="8,0,0,0" Click="CommandWorker" IsEnabled="False" />
                                         <Button x:Name="PauseHour" Content="暂停 1 小时" Margin="8,0,0,0" Click="CommandWorker" IsEnabled="False" />
                                         <Button x:Name="StopWorker" Content="停止后台" Margin="8,0,0,0" Click="CommandWorker" IsEnabled="False" />
-                                    </WrapPanel>
-                                </StackPanel>
-                            </Border>
-                            <Border Style="{StaticResource CardPanel}" Margin="0,12,0,0">
-                                <StackPanel>
-                                    <TextBlock Style="{StaticResource SectionHeader}" Text="版本切换" />
-                                    <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,10"
-                                               Text="默认独占运行。可在设置中开启「与 2.x 分工」。切换版本会清除本次和已记住的授权。" />
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right" Content="归档离线目录" Margin="10,0,0,0" Click="ArchiveVersion" />
-                                        <ComboBox x:Name="Versions" VerticalContentAlignment="Center" MinHeight="32"
-                                                  DisplayMemberPath="Label" SelectionChanged="OnVersion" AutomationProperties.Name="选择归档版本" />
-                                    </DockPanel>
-                                    <WrapPanel Margin="0,10,0,0">
-                                        <Button x:Name="EnableVersion" Content="启用所选版本" Click="CommandWorker" IsEnabled="False"
-                                                Style="{StaticResource Primary}" />
-                                        <Button x:Name="ViewVersion" Content="预览" Margin="8,0,0,0" Click="OnViewVersion" IsEnabled="False" />
-                                        <Button x:Name="ExportVersion" Content="导出原始副本" Margin="8,0,0,0" Click="OnExportVersion" IsEnabled="False" />
-                                        <Button x:Name="BackToLegacy" Content="回到 2.x" Margin="8,0,0,0" Click="CommandWorker" IsEnabled="False" />
+                                        <Button x:Name="BackToLegacy" Content="停止观察" Margin="8,0,0,0" Click="CommandWorker" IsEnabled="False"
+                                                ToolTip="停止当前观察与保护，保留后台进程和规则。不会启动 2.x。" />
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
@@ -442,7 +445,7 @@
                                         <TextBlock Text="主动保护" Style="{StaticResource SectionHeader}" />
                                     </DockPanel>
                                     <TextBlock x:Name="ProtectionInfo" Style="{StaticResource Hint}" Margin="0,4,0,10"
-                                               Text="启用版本后，可逐条授权修复当前用户的普通应用偏好。" />
+                                               Text="在「我的规则」里选中应用偏好，可以查看和授权自动还原的目标。" />
                                     <WrapPanel>
                                         <Button x:Name="ManageProtection" Style="{StaticResource Primary}" Content="选择保护规则" Click="OpenActiveRules" IsEnabled="False" />
                                         <Button x:Name="Disarm" Content="关闭全部保护" Margin="8,0,0,0" Click="ResolveRepairs" IsEnabled="False" />
@@ -469,28 +472,49 @@
                     <ScrollViewer x:Name="StoragePage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
-                            <TextBlock Text="本机副本" Style="{StaticResource Heading}" />
-                            <TextBlock Style="{StaticResource Hint}" Text="只保留最近一次手动保存的数据。再次保存时会先请你确认替换。" Margin="0,5,0,20" />
+                            <TextBlock Text="备份与历史" Style="{StaticResource Heading}" />
+                            <TextBlock Style="{StaticResource Hint}" Text="每次保存都会留下历史记录。打开备份或预览历史不会改变正在运行的规则。" Margin="0,5,0,18" />
                             <Border Style="{StaticResource CardPanel}">
                                 <StackPanel>
-                                    <TextBlock Style="{StaticResource SectionHeader}" Text="本机预览数据库" />
-                                    <TextBlock x:Name="DatabaseLocation" TextWrapping="Wrap" Margin="0,3,0,14" />
-                                    <TextBlock Style="{StaticResource Hint}"
-                                               Text="本机副本以明文保存，可能含有个人文件路径、设置和注册表基线值。请仅在可信设备上保存。" />
-                                    <WrapPanel Margin="0,18,0,0">
-                                        <Button Content="重新打开" Click="OnLoad" Style="{StaticResource Primary}" />
-                                        <Button Content="清除本机副本" Click="OnClear" Margin="10,0,0,0" />
+                                    <TextBlock Text="从备份导入" Style="{StaticResource SectionHeader}" />
+                                    <TextBlock Style="{StaticResource Hint}" Text="打开 Next 或 2.x 导出的 JSON，或选择包含 rules.json 的离线备份文件夹。" />
+                                    <WrapPanel Margin="0,12,0,0">
+                                        <Button Content="选择 JSON 文件" Style="{StaticResource Primary}" Click="OnOpenFile" />
+                                        <Button Content="选择文件夹" Margin="8,0,0,0" Click="OnOpenFolder" />
+                                        <Button x:Name="Dismiss" Content="关闭当前预览" IsEnabled="False" Click="OnDismiss" Margin="8,0,0,0" />
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource CardPanel}" Margin="0,12,0,0">
                                 <StackPanel>
-                                    <TextBlock Style="{StaticResource SectionHeader}" Text="当前窗口" />
-                                    <TextBlock Style="{StaticResource Hint}" Text="清除本机副本不会删除已经导出的报告或原始备份，也不会关闭正在查看的预览。" />
-                                    <Button x:Name="Dismiss" Content="关闭当前预览" HorizontalAlignment="Left" Margin="0,16,0,0"
-                                            IsEnabled="False" Click="OnDismiss" />
+                                    <TextBlock Style="{StaticResource SectionHeader}" Text="保存历史" />
+                                    <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,10"
+                                               Text="先预览再决定是否恢复。恢复会替换当前规则并清除保护授权，已执行的修复可单独撤销。" />
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="归档离线目录" Margin="10,0,0,0" Click="ArchiveVersion" />
+                                        <ComboBox x:Name="Versions" VerticalContentAlignment="Center" MinHeight="32"
+                                                  DisplayMemberPath="Label" SelectionChanged="OnVersion" AutomationProperties.Name="选择归档版本" />
+                                    </DockPanel>
+                                    <WrapPanel Margin="0,10,0,0">
+                                        <Button x:Name="EnableVersion" Content="恢复所选规则" Click="CommandWorker" IsEnabled="False"
+                                                Style="{StaticResource Primary}" />
+                                        <Button x:Name="ViewVersion" Content="预览" Margin="8,0,0,0" Click="OnViewVersion" IsEnabled="False" />
+                                        <Button x:Name="ExportVersion" Content="导出原始副本" Margin="8,0,0,0" Click="OnExportVersion" IsEnabled="False" />
+                                    </WrapPanel>
                                 </StackPanel>
                             </Border>
+                            <Expander Header="手动保存的预览副本" Margin="0,16,0,0">
+                                <Border Style="{StaticResource CardPanel}" Margin="0,8,0,0">
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource Hint}" Text="这里单独保留最近一次手动保存的预览。清除它不会删除规则或历史记录。" />
+                                        <TextBlock x:Name="DatabaseLocation" TextWrapping="Wrap" Style="{StaticResource Caption}" Margin="0,6,0,12" />
+                                        <WrapPanel>
+                                            <Button Content="重新打开" Click="OnLoad" />
+                                            <Button Content="清除预览副本" Click="OnClear" Margin="10,0,0,0" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </Expander>
                         </StackPanel>
                     </ScrollViewer>
                     </Grid>
@@ -501,7 +525,7 @@
                 <ProgressBar x:Name="Busy" DockPanel.Dock="Right" Width="95" Height="4" Visibility="Collapsed"
                              Margin="0,0,16,0" Foreground="{DynamicResource AccentBrush}" />
                 <TextBlock x:Name="Status" Margin="18,8" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
-                           Text="尚未打开备份" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
+                           Text="准备就绪" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
                            ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
             </DockPanel>
         </Grid>

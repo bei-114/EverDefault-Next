@@ -140,9 +140,11 @@ internal static class WorkerProbe
             var report = Preview.Analyze(archive.Load(version));
 
             WorkerStatus Call(WorkerAction action = WorkerAction.Status, Guid revision = default,
-                string? selected = null, Guid id = default)
+                string? selected = null, Guid id = default) => Send(new(action, revision, selected, RuleId: id));
+
+            WorkerStatus Send(WorkerRequest request)
             {
-                var result = WorkerHost.SendAsync(Pipe(token), new(action, revision, selected, RuleId: id)).GetAwaiter().GetResult();
+                var result = WorkerHost.SendAsync(Pipe(token), request).GetAwaiter().GetResult();
                 return result.Error == null && result.Status != null
                     ? result.Status : throw new InvalidOperationException(result.Error);
             }
@@ -179,7 +181,6 @@ internal static class WorkerProbe
             }
 
             WorkerStatus observed;
-            WorkerStatus Send(WorkerRequest request) => Call(request.Action, request.Revision, request.Version, request.RuleId);
             using (var writer = Start())
             {
                 try
@@ -319,6 +320,34 @@ internal static class WorkerProbe
                 finally { if (!split.HasExited) { split.Kill(); split.WaitForExit(); } }
             }
             Console.WriteLine("Split worker IPC, mixed library, preference grant, scope change and undo passed.");
+
+            using (var editing = Start())
+            {
+                try
+                {
+                    var live = RuleLaunch.Execute(null, version, WorkerAction.Protect, report.Rows[0].Id,
+                        () => WaitFor(editing, s => s.Version == null), Send);
+                    var writer = new EditionWriter(engine);
+                    var reduced = RuleBook.Remove(archive.Load(version), report.Rows[0].Id);
+                    var first = writer.Save(reduced, version);
+                    var result = RuleWorkspace.Apply(live, version, first, reduced, Send);
+                    if (result.Monitored != 0 || result.Scheduled + result.Manual != 2 ||
+                        result.Protection is not { Armed.Length: 0, Pending: 1 })
+                        throw new InvalidOperationException("Edit did not retire the protected monitor safely.");
+                    var undone = Call(WorkerAction.Undo, result.Revision, version);
+                    if (File.ReadAllText(theme) != "light") throw new InvalidOperationException("Edit lost undo.");
+                    var disabled = reduced;
+                    foreach (var rule in reduced.Rules) disabled = RuleBook.SetEnabled(disabled, rule.Id, false);
+                    var last = writer.Save(disabled, first);
+                    var idle = RuleWorkspace.Apply(undone, first, last, disabled, Send);
+                    if (idle.Version != null || idle.Watchers != 0 || idle.ScopeBlocked)
+                        throw new InvalidOperationException("Final disable did not stop observation.");
+                    Call(WorkerAction.Stop, idle.Revision);
+                    if (!editing.WaitForExit(8000) || editing.ExitCode != 0) throw new InvalidOperationException("Edit exit failed.");
+                }
+                finally { if (!editing.HasExited) { editing.Kill(); editing.WaitForExit(); } }
+            }
+            Console.WriteLine("Live edit IPC, disarm, preserved undo and last disable passed.");
 
             var output = Path.Combine(root.FullName, "export");
             archive.Export(version, output);

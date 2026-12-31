@@ -1,14 +1,14 @@
 ; A per-user copy of the self-contained portable distribution. Keep this AppId
 ; independent of EverDefault 2.x and stable across Next upgrades.
 #define ProductName "EverDefault Next"
-#define ProductVersion "3.0.0-preview.13"
+#define ProductVersion "3.0.0-preview.14"
 #define ProductExe "EverDefault.Next.exe"
 
 [Setup]
 AppId={{1D3729B4-C05C-4624-9125-D5D8E0F827D4}
 AppName={#ProductName}
 AppVersion={#ProductVersion}
-VersionInfoVersion=3.0.0.13
+VersionInfoVersion=3.0.0.14
 VersionInfoTextVersion={#ProductVersion}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible

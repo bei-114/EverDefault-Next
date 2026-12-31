@@ -141,11 +141,14 @@ internal static class Program
         }
         finally { temporary.Delete(true); }
         var initialWindows = app.Windows.Count;
-        var editor = new RuleEditor(protectedReport.Data.Rules[0]);
+        var editor = new RuleEditor(protectedReport.Data.Rules[0], editingLive: true);
         var editing = window.PresentForm(editor);
         Check(((RadioButton)editor.FindName("ValueTab")).IsChecked == true, "preference editor");
         Render("editor", 1100, 820);
         Check(app.Windows.Count == initialWindows && !editing.IsCompleted, "inline preference editor");
+        ((CheckBox)editor.FindName("RuleEnabled")).IsChecked = false;
+        Check(((Button)editor.FindName("SaveAndRun")) is { IsEnabled: true, Content: "保存并停用" },
+            "live disable needs an explicit action");
         editor.Finished!(false);
         Check(editing.IsCompletedSuccessfully && !editing.Result, "cancel inline editor");
         var create = new RuleEditor(preference: true);
@@ -210,7 +213,7 @@ internal static class Program
         Render("commands", 560, 390, commands);
         window.ShowEdition(observed.Version!, Preview.Analyze(protectedReport.Data, system: new WindowsEnvironment().SystemVersion));
         Check(Control<Button>("ProtectRule").IsEnabled && Control<TextBlock>("RuleStatus").Text == "未启用" &&
-            (string)Control<Button>("UseLibrary").Content == "启用观察", "can start from library without worker");
+            (string)Control<Button>("UseLibrary").Content == "开始观察", "can start from library without worker");
         Render("saved", 900, 560);
         window.ShowRuntime(observed with { Paused = true, PauseUntilUtc = DateTime.UtcNow.AddHours(1) }, [observed.Version!]);
         Check(Control<Border>("PauseBanner").Visibility == Visibility.Visible && !Control<Button>("PauseHour").IsEnabled, "pause banner");
@@ -230,6 +233,39 @@ internal static class Program
         Check(Control<TextBlock>("RuleStatus").Text == "保护中" &&
             (string)Control<RadioButton>("ReadyFilter").Content == "1", "live badges reflect actual grant");
         Render("armed");
+        var draftId = "202612311015221234567-" + new string('A', 64);
+        string[] history = [draftId, observed.Version!];
+        Check(RuleWorkspace.Preferred(observed, history) == observed.Version &&
+            RuleWorkspace.Preferred(null, history) == draftId && RuleWorkspace.Preferred(null, []) == null &&
+            RuleWorkspace.AdditionBase(draftId, true, observed, history) == observed.Version &&
+            RuleWorkspace.AdditionBase(draftId, false, observed, history) == draftId &&
+            RuleWorkspace.AdditionBase(null, true, null, history) == draftId, "prefer observed rules over drafts");
+        var clean = observed with { Revision = Guid.NewGuid(), Version = draftId, Protection = null };
+        foreach (var invalid in new[] { observed, clean with { Revision = observed.Revision },
+            clean with { ScopeBlocked = true }, clean with { SplitDefaults = true },
+            clean with { Protection = observed.Protection }, clean with { Version = null } })
+        {
+            var rejected = false;
+            try { RuleWorkspace.Apply(observed, observed.Version!, draftId, protectedReport.Data, _ => invalid); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "reject incorrect edit acknowledgement");
+        }
+        window.ShowRuntime(observed, history);
+        Check(Control<Button>("ReviewSaved").Visibility == Visibility.Visible &&
+            Control<TextBlock>("RulesHeading").Text == "我的规则", "current rules remain visible with a newer draftId");
+        Control<RadioButton>("StorageTab").IsChecked = true;
+        Render("storage");
+        window.ShowEdition(draftId, protectedReport);
+        Check(Control<TextBlock>("RulesHeading").Text == "待应用的规则" &&
+            Control<Button>("ReturnToRules").Visibility == Visibility.Visible &&
+            (string)Control<Button>("UseLibrary").Content == "应用更改" &&
+            Control<TextBlock>("RuleStatus").Text != "保护中", "draft must never inherit protection badges");
+        Render("draft", 900, 560);
+        window.ShowRuntime(observed, [observed.Version!]);
+        window.ShowEdition(observed.Version!, protectedReport);
+        Check(Control<Border>("WorkspaceBanner").Visibility == Visibility.Collapsed &&
+            Control<TextBlock>("RuleStatus").Text == "保护中", "return to running rules");
+        Console.WriteLine("Workspace selection, draft isolation and edit acknowledgements passed.");
         var attention = Control<RadioButton>("AttentionFilter");
         var activeRules = Control<ListBox>("Rules");
         var issues = protectedReport.Rows.Select(row => row.Id).ToArray();

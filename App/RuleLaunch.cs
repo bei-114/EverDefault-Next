@@ -31,7 +31,7 @@ internal static class RuleLaunch
         if (current.Version != version)
             current = send(new(WorkerAction.Activate, current.Revision, version));
         if (current.Version != version || current.Paused || (!observe && current.RulePauses?.ContainsKey(id) == true))
-            throw new InvalidOperationException("规则已暂停或运行版本已变化，未继续。请核对当前状态。");
+            throw new InvalidOperationException("规则已暂停或正在运行的规则已变化，未继续。请核对当前状态。");
         if (remember && current.Protection is not { Available: true, SupportsRemembering: true })
             throw new InvalidOperationException("后台未能确认可记住授权，未继续。请检查当前后台状态。");
 

@@ -12,6 +12,7 @@ public partial class MainWindow : Window
     private ReviewReport? _report;
     private bool _dark;
     private bool _busy;
+    private bool _showingReport;
 
     public MainWindow() : this(NextPreferences.Load()) { }
 
@@ -42,7 +43,8 @@ public partial class MainWindow : Window
         RuntimePage.Visibility = sender == RuntimeTab ? Visibility.Visible : Visibility.Collapsed;
         ActivityPage.Visibility = sender == ActivityTab ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = sender == SettingsTab ? Visibility.Visible : Visibility.Collapsed;
-        if (sender == ResultsTab && _report == null && !_busy)
+        if (sender == ResultsTab && !_busy && !_showingReport && (_report == null ||
+            _worker?.Version != null && _worker.Version != _editionVersion))
             OnLatest(sender, e);
         if (sender == SettingsTab)
         {
@@ -64,10 +66,15 @@ public partial class MainWindow : Window
         }
         if (sender == RuntimeTab)
         {
-            Status.Text = "归档与启用版本不会授予写入权限。";
+            Status.Text = "在「我的规则」里选择要观察或保护的设置。";
             if (IsLoaded) RefreshWorker(sender, e);
         }
-        else if (sender == HomeTab && _report == null) Status.Text = "选择新建或打开已有规则库";
+        else if (sender == HomeTab) Status.Text = "选择要管理的设置，或从备份导入规则。";
+        else if (sender == StorageTab)
+        {
+            Status.Text = "预览不会改变正在运行的规则。";
+            if (IsLoaded) RefreshWorker(sender, e);
+        }
     }
 
     private void OnOpenFile(object sender, RoutedEventArgs e)
@@ -100,7 +107,9 @@ public partial class MainWindow : Window
     {
         ArgumentNullException.ThrowIfNull(report);
         _editionVersion = null;
-        UseLibrary.Content = "保存为版本";
+        UseLibrary.Content = "保存到本机";
+        UseLibrary.Visibility = Visibility.Visible;
+        UseLibrary.ToolTip = null;
         UseLibrary.IsEnabled = true;
         Rules.Tag = null;
         _protectionVersion = null;
@@ -115,8 +124,9 @@ public partial class MainWindow : Window
         WarningText.Text = string.Join(Environment.NewLine, data.Warnings);
 
         SetRows(report);
+        UpdateRuleContext();
         ResultsTab.IsEnabled = Dismiss.IsEnabled = true;
-        ResultsTab.IsChecked = true;
+        ShowRuleList();
         RefreshList();
         Status.Text = $"检查完成   ·   {data.Rules.Count} 条规则   ·   {data.Baselines.Count} 条基线   ·   " +
                       (data.Settings == null ? "无设置副本" : "含设置副本") + "   ·   未执行任何操作";
@@ -243,23 +253,23 @@ public partial class MainWindow : Window
                      $"副本以明文保存，可能包含个人路径和注册表值。\n\nSQLite 文件位置\n{_store.DatabasePath}"))
             return;
 
-        await RunAsync("正在保存本机副本…", () =>
+        await RunAsync("正在保存预览副本…", () =>
         {
             _store.Save(data);
-            return "已保存本机副本，可在「本机副本」中重新打开。";
+            return "已保存预览，可在「备份与历史」中重新打开。";
         }, message => Status.Text = message);
     }
 
     private async void OnLoad(object sender, RoutedEventArgs e)
     {
-        await RunAsync("正在读取本机副本…", () =>
+        await RunAsync("正在读取预览副本…", () =>
         {
             var data = _store.Load();
             return data == null ? null : Preview.Analyze(data);
         }, report =>
         {
             if (report == null)
-                Status.Text = "当前没有已保存的副本。请先检查备份，再选择「保存本机副本」。";
+                Status.Text = "当前没有已保存的副本。请先检查备份，再选择「保存预览副本」。";
             else
                 ShowReport(report);
         });
@@ -270,10 +280,10 @@ public partial class MainWindow : Window
         if (!Confirm("清除本机数据库中的预览副本？此操作无法撤销。\n\n当前窗口、2.x 原始数据和已导出的报告均会保留。"))
             return;
 
-        await RunAsync("正在清除本机副本…", () =>
+        await RunAsync("正在清除预览副本…", () =>
         {
             _store.Clear();
-            return "已清除本机副本。";
+            return "已清除预览副本。";
         }, message => Status.Text = message);
     }
 
@@ -392,7 +402,7 @@ public partial class MainWindow : Window
         switch (e.Key)
         {
             case Key.K: OnCommands(sender, e); break;
-            case Key.N: OnAdd(sender, e); break;
+            case Key.N: ChooseRule(sender, e); break;
             case Key.O: OnOpenFile(this, e); break;
             case Key.S when SettingsTab.IsChecked == true: SettingsPage.SaveSettings(); break;
             case Key.F when ActivityTab.IsChecked == true: ActivityPage.Search(); break;
@@ -400,7 +410,7 @@ public partial class MainWindow : Window
             case Key.S when _report != null: OnSave(this, e); break;
             case Key.E when _report != null: OnExport(this, e); break;
             case Key.F when _report != null:
-                ResultsTab.IsChecked = true;
+                ShowRuleList();
                 Search.Focus();
                 Search.SelectAll();
                 break;

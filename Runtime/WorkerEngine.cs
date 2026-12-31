@@ -79,14 +79,30 @@ public sealed partial class WorkerEngine : IDisposable
     }
 
     private void Activate(string version, bool paused, DateTime now, PauseOverrides? overrides = null,
-        WorkerScope? initial = null)
+        WorkerScope? initial = null, bool editing = false)
     {
         var scope = initial ?? RequireScope(ReadScope(), _active == null ? null : _activeScope);
         var data = _versions.Load(version);
-        if (scope.SplitDefaults && !data.Rules.Any(r => r.Enabled && r is not EverDefault.Core.Model.DefaultAppRule))
+        if (editing)
+        {
+            // Editing the active set never means resuming it. Keep temporary
+            // pauses for surviving IDs only. A fresh edition still clears grants.
+            if (!WorkerScope.HasTargets(data, scope.SplitDefaults))
+            {
+                RequireScope(ReadScope(), scope.Key);
+                Release("没有需要观察的规则，已停止观察。", scopeBlocked: false);
+                return;
+            }
+            if (overrides?.Rules.Count > 0)
+            {
+                var ids = data.Rules.Select(r => r.Id).ToHashSet();
+                overrides = overrides with { Rules = overrides.Rules.Where(x => ids.Contains(x.Key)).ToDictionary() };
+            }
+        }
+        if (scope.SplitDefaults && !WorkerScope.HasTargets(data, true))
             throw new NoSplitTargetsException();
         if (data.Settings?.MonitoringEnabled != true)
-            throw new InvalidOperationException("该版本已关闭观察。请在规则库中开启观察并启用新版本。");
+            throw new InvalidOperationException("这组规则已关闭观察。请在「我的规则 → 更多」中允许观察。");
         ObservationPlan.ApplyPauses(data, overrides);
         _active?.Flush(_journal);
         var progress = _journal.ReadProgress(version);
@@ -219,6 +235,12 @@ public sealed partial class WorkerEngine : IDisposable
                 case WorkerAction.Activate:
                     if (string.IsNullOrWhiteSpace(request.Version)) throw new InvalidDataException("请先选择版本。");
                     Activate(request.Version, false, now);
+                    break;
+                case WorkerAction.ApplyEdits:
+                    if (_active == null || _legacyBlocked || request.BasedOn != _active.Version ||
+                        request.Version == _active.Version || !HandoverStore.IsVersion(request.Version))
+                        throw new InvalidOperationException("正在运行的规则已变化。请重新打开「我的规则」再修改。");
+                    Activate(request.Version!, _active.UserPaused, now, _overrides, editing: true);
                     break;
                 case WorkerAction.Resume:
                 case WorkerAction.Pause:

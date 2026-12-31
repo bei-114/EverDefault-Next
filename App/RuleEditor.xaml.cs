@@ -11,8 +11,9 @@ public partial class RuleEditor : RuleForm
     private readonly RuleDraft _draft;
     public RuleBase? Result { get; private set; }
     public bool RunAfterSave { get; private set; }
+    public bool ApplyDisabled { get; private set; }
 
-    public RuleEditor(RuleBase? source = null, bool preference = false)
+    public RuleEditor(RuleBase? source = null, bool preference = false, bool editingLive = false)
     {
         _draft = new RuleDraft(source);
         InitializeComponent();
@@ -72,8 +73,8 @@ public partial class RuleEditor : RuleForm
         void ShowAction(object? sender, RoutedEventArgs args)
         {
             bool repair = ValueTab.IsChecked == true && Restore.IsChecked == true && !_draft.LegacyConditions;
-            SaveAndRun.IsEnabled = RuleEnabled.IsChecked == true;
-            SaveAndRun.Content = repair ? ManualMode.IsChecked == true ? "保存并修复一次" : "保存并保护"
+            SaveAndRun.IsEnabled = RuleEnabled.IsChecked == true || editingLive;
+            SaveAndRun.Content = editingLive && RuleEnabled.IsChecked != true ? "保存并停用" : repair ? ManualMode.IsChecked == true ? "保存并修复一次" : "保存并保护"
                 : ManualMode.IsChecked == true ? "保存并检查" : "保存并观察";
         }
         AddHandler(System.Windows.Controls.Primitives.ToggleButton.CheckedEvent, new RoutedEventHandler(ShowAction));
@@ -131,6 +132,7 @@ public partial class RuleEditor : RuleForm
                     "仅观察", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
             RunAfterSave = sender == SaveAndRun && edited.Enabled;
+            ApplyDisabled = sender == SaveAndRun && !edited.Enabled;
             Result = edited;
             AcceptForm();
         }

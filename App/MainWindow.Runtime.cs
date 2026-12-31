@@ -52,6 +52,7 @@ public partial class MainWindow
         var editions = versions.Select(id => new Edition(id)).ToList();
         Versions.ItemsSource = editions;
         Versions.SelectedItem = editions.Find(v => v.Id == select) ?? editions.FirstOrDefault();
+        if (_report != null) UpdateRuleContext();
         SetControls();
     }
 
@@ -67,6 +68,7 @@ public partial class MainWindow
     {
         var active = _worker?.Version != null;
         StartWorker.IsEnabled = _worker == null;
+        StartWorker.Visibility = _worker == null ? Visibility.Visible : Visibility.Collapsed;
         StartWorker.Content = _worker == null && _child != null ? "重新连接" : "启动后台";
         StopWorker.Content = _worker?.Mode == "Windows 服务" ? "停止服务" : "停止后台";
         StopWorker.IsEnabled = _worker != null;
@@ -74,7 +76,7 @@ public partial class MainWindow
         PauseWorker.Content = _worker?.Paused == true ? "继续" : "暂停";
         CheckWorker.IsEnabled = active && !_worker!.Paused;
         PauseHour.IsEnabled = CheckWorker.IsEnabled;
-        EnableVersion.IsEnabled = _worker != null && Selected != null && Selected.Id != _worker.Version;
+        EnableVersion.IsEnabled = Selected != null && Selected.Id != _worker?.Version;
         ViewVersion.IsEnabled = ExportVersion.IsEnabled = Selected != null;
     }
 
@@ -85,19 +87,19 @@ public partial class MainWindow
         var previous = _worker;
         _worker = state;
         SyncVersion(previous, state);
+        if (_report != null && _editionVersion == null && previous?.Version != state?.Version) UpdateRuleContext();
         WorkerBadge.Text = state?.SplitDefaults == true ? "与 2.x 分工" : state?.Mode ?? "未连接";
         WorkerTitle.Text = state switch
         {
             null => "后台未连接",
             { Version: null, ScopeBlocked: true } => "观察和保护已停止",
             { Version: null } => "后台已就绪",
-            _ => (state.Paused ? "已暂停" : state.Protection?.Armed.Length > 0 ? "保护中" : "观察中") +
-                "    ·    " + EditionName(state.Version)
+            _ => state.Paused ? "已暂停" : state.Protection?.Armed.Length > 0 ? "保护中" : "观察中"
         };
         WorkerMetrics.Text = state is { Version: null, ScopeBlocked: true }
-            ? "请核对 2.x 规则和分工设置，再重新启用版本并确认保护授权。"
+            ? "请核对分工和设置，再到「我的规则」开始观察并确认保护授权。"
             : state?.Version == null
-            ? "启用归档版本后，实时监听和定时检查将按规则自动运行。"
+            ? "在「我的规则」里开始观察，Next 会自动检查变化。"
             : $"共 {state.Rules} 条   ·   实时 {state.Monitored}   ·   定时 {state.Scheduled}   ·   " +
               $"手动 {state.Manual}   ·   已检查 {state.Checks} 次\n" +
               $"监听 {state.Watchers} 个键   ·   定期补查 {state.Fallback} 项";
@@ -163,7 +165,7 @@ public partial class MainWindow
         await RunAsync("正在复制并校验原始文件…", () => (_archive.Capture(path), _archive.Versions()), result =>
         {
             UpdateVersions(result.Item2, result.Item1);
-            Status.Text = "归档已校验。可先预览，再决定是否启用。";
+            Status.Text = "已备份。可先预览，再决定是否恢复。";
         });
     }
 
@@ -189,9 +191,15 @@ public partial class MainWindow
 
     private async void CommandWorker(object sender, RoutedEventArgs args)
     {
-        if (_worker is not { } current || _busy) return;
-        var action = sender == EnableVersion ? WorkerAction.Activate :
-            sender == CheckWorker ? WorkerAction.Check :
+        if (_busy) return;
+        if (sender == EnableVersion && Selected is { } saved)
+        {
+            await OpenEdition(saved.Id);
+            if (_editionVersion == saved.Id && !Live) await ObserveLibrary();
+            return;
+        }
+        if (_worker is not { } current) return;
+        var action = sender == CheckWorker ? WorkerAction.Check :
             sender == PauseHour ? WorkerAction.PauseHour :
             sender == PauseWorker ? (current.Paused ? WorkerAction.Resume : WorkerAction.Pause) :
             sender == StopWorker ? WorkerAction.Stop :
@@ -199,20 +207,16 @@ public partial class MainWindow
         if (action == WorkerAction.Status) return;
         if (action == WorkerAction.Stop && current.Mode == "Windows 服务" &&
             !Confirm("停止当前账号的 Next Windows 服务并结束观察？下次启动请使用 Windows 服务管理器。")) return;
-        var version = action == WorkerAction.Activate ? Selected?.Id : null;
-        var label = Selected?.Label;
-        if (action is WorkerAction.Activate or WorkerAction.Pause or WorkerAction.PauseHour &&
-            !ConfirmDisarm()) return;
-        if (action == WorkerAction.Activate &&
-            !Confirm($"启用 {label}？\n\n后台将只读检查当前用户及本机的匹配目标，并保存检查进度与最近记录。不会修改系统设置。")) return;
+        if (action is WorkerAction.Pause or WorkerAction.PauseHour && !ConfirmDisarm()) return;
         bool remembered = current.Protection?.Remembered.Length > 0;
         if (action == WorkerAction.Stop && remembered &&
             !Confirm("停止后台并清除全部已记住的授权？下次登录时将不再自动恢复保护。")) return;
         if (action == WorkerAction.ReturnToLegacy &&
-            !Confirm("停止 Next 观察并保留归档？" + (remembered ? "这会清除已记住的授权。" : "") +
-                "完成后可重新启动 2.x。不会自动启动或改写原版。")) return;
+            !Confirm("停止观察和保护？保留规则、撤销记录和后台进程。" +
+                (remembered ? "这会清除已记住的授权。" : "") +
+                "如果需要使用 2.x，请单独启动它。")) return;
 
-        var request = new WorkerRequest(action, current.Revision, version);
+        var request = new WorkerRequest(action, current.Revision);
         await RunCommand(request);
     }
 
@@ -312,7 +316,7 @@ public partial class MainWindow
             Display(result);
             Status.Text = action switch
             {
-                WorkerAction.Check => "观察已启用，检查已排队。结果会在规则详情中更新。",
+                WorkerAction.Check => "已请求检查。检查结果会显示在规则详情中。",
                 WorkerAction.ProtectRemembered => "已记住这条授权。要在登录后自动恢复，请点击「查看登录启动设置」。",
                 _ => result.Protection?.Message ?? "后台已确认。"
             };

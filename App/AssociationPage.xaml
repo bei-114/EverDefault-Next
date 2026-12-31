@@ -29,7 +29,7 @@
         <DockPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="Refresh" Content="重新核对" Click="OnRefresh" Margin="8,0" Style="{StaticResource Primary}" />
-                <Button x:Name="Back" Content="返回规则库" Click="CancelForm" />
+                <Button x:Name="Back" Content="返回规则" Click="CancelForm" />
             </StackPanel>
             <StackPanel>
                 <TextBlock Text="核对默认应用" Style="{StaticResource Heading}" />

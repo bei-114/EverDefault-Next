@@ -14,14 +14,36 @@ public partial class MainWindow
         bool shortcut = login && SettingsView.HasCurrentLoginShortcut();
         if (!DesktopSession.StartInTray(login, _preferences, shortcut, _tray?.IsAvailable == true))
             Show();
-        // A hidden desktop does not receive Window.Loaded. Claim the first
-        // status poll before RefreshWorker starts loading the version list.
+        // A hidden desktop does not receive Window.Loaded.
         _refresh.Start();
-        _ = ResumeAtLoginAsync(login, shortcut);
-        RefreshWorker(this, new RoutedEventArgs());
+        _ = OpenWorkspaceAtStartupAsync(login, shortcut);
         _updateTimer.Tick += async (_, _) => await CheckUpdatesAsync();
         _updateTimer.Start();
         _ = CheckUpdatesAsync();
+    }
+
+    private async Task OpenWorkspaceAtStartupAsync(bool login, bool shortcut)
+    {
+        await ResumeAtLoginAsync(login, shortcut);
+        if (_closed || _exit) return;
+        if (_worker == null && !_busy && !Editing) await PollAsync();
+        var state = _worker;
+        var generation = _connection.Generation;
+        bool CanOpen() => !_closed && !_exit && !_busy && !Editing && _report == null &&
+            HomeTab.IsChecked == true && _connection.LoginBlock == null && _worker?.ScopeBlocked != true &&
+            generation == _connection.Generation && state?.Version == _worker?.Version;
+        if (!CanOpen()) return;
+        try
+        {
+            var result = await Task.Run(() => ReadWorkspace(state));
+            if (!CanOpen()) return;
+            UpdateVersions(result.editions, result.id);
+            if (result.id != null) ShowEdition(result.id, result.report!);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (CanOpen()) Status.Text = "无法打开我的规则，请检查备份与历史。 " + ex.Message;
+        }
     }
 
     private async Task ResumeAtLoginAsync(bool login, bool shortcut)

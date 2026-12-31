@@ -524,6 +524,88 @@ public sealed class WorkerEngineTests : IDisposable
         Assert.Single(_environment.Calls);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LastLiveEditStopsObservationAndStaysStoppedAfterRestart(bool remove)
+    {
+        var version = Capture();
+        var data = new HandoverStore(Root).Load(version);
+        var id = Assert.Single(data.Rules).Id;
+        var changed = remove ? RuleBook.Remove(data, id) : RuleBook.SetEnabled(data, id, false);
+        var saved = new EditionWriter(Root).Save(changed, version);
+        using (var worker = Open())
+        {
+            Assert.NotNull(worker.Execute(new(WorkerAction.ApplyEdits, worker.Status().Revision, saved)
+                { BasedOn = version }, At(0)).Error);
+            var live = Apply(worker, WorkerAction.Activate, 1, version);
+            var request = new WorkerRequest(WorkerAction.ApplyEdits, live.Revision, saved) { BasedOn = version };
+            Assert.NotNull(worker.Execute(request with { Revision = Guid.NewGuid() }, At(2)).Error);
+            Assert.NotNull(worker.Execute(request with { BasedOn = saved }, At(3)).Error);
+            Assert.NotNull(worker.Execute(request with { Version = version }, At(4)).Error);
+            Assert.Equal(version, worker.Status().Version);
+            Assert.Null(worker.Execute(request, At(5)).Error);
+            Assert.Null(worker.Status().Version);
+            Assert.False(worker.Status().ScopeBlocked);
+            Assert.All(_environment.Feeds, feed => Assert.True(feed.Closed));
+        }
+        using var restarted = Open(10);
+        Assert.Null(restarted.Status().Version);
+        Assert.True(Assert.Single(new HandoverStore(Root).Load(version).Rules).Enabled);
+    }
+
+    [Fact]
+    public void LiveEditPreservesPausesOnlyForSurvivingRules()
+    {
+        var version = Capture(withManual: true);
+        var data = new HandoverStore(Root).Load(version);
+        var removed = data.Rules[0].Id;
+        var kept = data.Rules[1].Id;
+        var saved = new EditionWriter(Root).Save(RuleBook.Remove(data, removed), version);
+        using (var worker = Open())
+        {
+            Apply(worker, WorkerAction.Activate, 0, version);
+            foreach (var rule in data.Rules)
+                Assert.Null(worker.Execute(new(WorkerAction.PauseRule, worker.Status().Revision, version,
+                    RuleId: rule.Id), At(10)).Error);
+            var before = Apply(worker, WorkerAction.Pause, 20);
+            Assert.Null(worker.Execute(new(WorkerAction.ApplyEdits, before.Revision, saved)
+                { BasedOn = version }, At(30)).Error);
+            Assert.True(worker.Status().Paused);
+            Assert.Equal(kept, Assert.Single(worker.Status().RulePauses!).Key);
+            Assert.Equal(0, worker.Status().Watchers);
+        }
+        using var restarted = Open(40);
+        Assert.Equal(saved, restarted.Status().Version);
+        Assert.True(restarted.Status().Paused);
+        Assert.Equal(At(3600010), Assert.Single(restarted.Status().RulePauses!).Value);
+    }
+
+    [Fact]
+    public void RemovingLastPreferenceDoesNotActivateSixExcludedAssociations()
+    {
+        var legacy = Path.Combine(_temp, "old");
+        WriteLegacy(legacy);
+        _environment.SplitFolder = legacy;
+        _environment.Legacy = true;
+        var original = Capture();
+        var data = new HandoverStore(Root).Load(original);
+        var mixed = data with { Rules = [.. data.Rules, .. LegacyReader.Read(legacy).Rules] };
+        var writer = new EditionWriter(Root);
+        var version = writer.Save(mixed, original);
+        var saved = writer.Save(RuleBook.Remove(mixed, Assert.Single(data.Rules).Id), version);
+        using var worker = Open();
+        var before = Apply(worker, WorkerAction.Activate, 0, version);
+        Assert.Equal(6, before.ExcludedDefaults);
+        Assert.Null(worker.Execute(new(WorkerAction.ApplyEdits, before.Revision, saved)
+            { BasedOn = version }, At(20)).Error);
+        Assert.Null(worker.Status().Version);
+        Assert.False(worker.Status().ScopeBlocked);
+        Assert.Equal(0, worker.Status().Watchers);
+        worker.Tick(At(1000));
+        Assert.DoesNotContain(_environment.Calls, name => name != "Monitor");
+    }
+
     [Fact]
     public void PauseOneRuleSurvivesGlobalPauseAndRestartWithoutAlteringVersion()
     {

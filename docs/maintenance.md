@@ -1,11 +1,26 @@
 # 维护 EverDefault Next
 
-第一次接手时，可以只从一个场景开始。比如用户说「登录后没恢复」，先看后台有没有启动，再看哪个版本被选中，最后看写入授权。三者是独立状态。
+## 先看用户要做什么
+
+用户想让一项设置保持期望值。**规则** 描述目标和期望，**观察** 检查实际值，**保护** 在用户允许的范围内还原普通应用偏好。用户可以只观察，也可以只保存。后台负责调度，保存历史用来回退。日常使用不需要选择归档编号。
+
+以「停用编辑器配色」为例，桌面端先确认用户正在看的规则是否生效。
+
+| 当前看到的内容 | 点击停用后 | 如何判断完成 |
+| --- | --- | --- |
+| 正在运行的规则 | 保存新副本，向后台发送 `ApplyEdits` | 核对后台回执。若没有剩余目标，后台应停止观察 |
+| 草稿或导入预览 | 只保存修改 | 原有运行状态不变 |
+| 后台拒绝或连接中断 | 保存成功时仍保留副本 | 标明未确认，重新查询后台，不能把保存成功当成停用成功 |
+
+`App/RuleWorkspace.cs` 决定优先打开哪一份、主按钮和回执校验。`App/MainWindow.Library.cs` 编排界面交互。`Runtime/WorkerEngine.cs` 核对请求中的运行修订号、原归档编号和分工范围，保留仍存在规则的暂停时间，解除旧授权。重新授权和撤销之前的修复是两件独立的事。
+
+**与 2.x 分工** 只划分检查范围。Next 不会调用 2.x 去执行还原。双后台测试程序独立于产品，测试里的 2.x 进程和临时数据不会打包到 Next。
 
 ## 改哪里，测什么
 
 | 要改的行为 | 首先打开 | 对应验证 |
 | --- | --- | --- |
+| 当前规则、草稿与停用 | `App/RuleWorkspace.cs`、`App/MainWindow.Library.cs`、`Runtime/WorkerEngine.cs` | `Smoke/Program.cs`、`Smoke/WorkerProbe.cs`、`Tests/WorkerEngineTests.cs` |
 | 设置页保存、分工预检 | `App/SettingsView.xaml.cs`、`App/NextPreferences.cs` | `Smoke/SettingsSaveChecks.cs`、`Smoke/PreferenceIntegrityChecks.cs` |
 | 登录时恢复或说明阻止原因 | `App/DesktopSession.cs`、`App/MainWindow.Updates.cs`、`Runtime/RememberedGrants.cs` | `Smoke/DesktopProbe.cs`、`Tests/RememberedGrantsTests.cs` |
 | 状态超时、旧回复、后台退出 | `App/WorkerConnectionState.cs`、`App/MainWindow.Runtime.cs` | `Smoke/DesktopRecoveryChecks.cs` |

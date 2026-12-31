@@ -105,7 +105,7 @@ public partial class MainWindow
         {
             HomeSummary.Text = state is { ScopeBlocked: true }
                 ? "观察和保护已停止   ·   " + (state.Notice ?? "请检查 2.x 规则和分工设置。")
-                : state?.Notice ?? _connection.LoginBlock ?? "从这里添加规则，保存后可在规则库直接启用观察或保护。";
+                : state?.Notice ?? _connection.LoginBlock ?? RuleWorkspace.Introduction;
             return;
         }
         var recent = state.Recent.FirstOrDefault();
@@ -139,8 +139,8 @@ public partial class MainWindow
         }
     }
 
-    private bool ConfirmDisarm() => !(_worker?.Protection?.Armed.Length > 0) ||
-        Confirm("这会停止全部主动保护并清除已记住的授权。恢复观察后，需重新授权才能写入。是否继续？");
+    private bool ConfirmDisarm() => !RuleWorkspace.HasGrants(_worker) ||
+        Confirm("这会停止所有规则的自动还原，并清除已记住的授权。更改后需要逐条重新确认保护，已有的撤销记录会保留。继续吗？");
 
     private void ShowPause()
     {
@@ -175,15 +175,16 @@ public partial class MainWindow
         var revision = _worker?.Revision;
         var choices = new List<CommandChoice>
         {
-            new("主页", () => HomeTab.IsChecked = true),
+            new("我的规则", () => OnLatest(this, args)),
             new("后台与保护", () => RuntimeTab.IsChecked = true),
             new("Windows 服务部署", () => OnServices(this, args)),
-            new("本机副本", () => StorageTab.IsChecked = true),
+            new("备份与历史", () => StorageTab.IsChecked = true),
             new("设置", () => OnPreferences(this, args)),
             new("活动记录", () => ActivityTab.IsChecked = true),
-            new("打开最新版本", () => OnLatest(this, args)),
+            new("查看最近保存", () => OnSavedDraft(this, args)),
             new("打开 JSON 备份", () => OnOpenFile(this, args)),
-            new("添加规则", () => OnAdd(this, args)),
+            new("添加规则", () => ChooseRule(this, args)),
+            new("自定义规则", () => OnAdd(this, args)),
             new("选择当前默认应用", () => OnAdopt(this, args)),
             new("资源管理器入口 · 扫描、移除和恢复", () => OnExplorer(this, args)),
             new("Windows 默认应用设置", () => OpenDefaults(this, args))
@@ -192,7 +193,7 @@ public partial class MainWindow
             choices.Add(new("核对默认应用与导出策略", () => OnReviewDefaults(this, args)));
         if (_worker?.Version != null)
         {
-            choices.Add(new("查看活动版本", () => OpenActiveRules(this, args)));
+            choices.Add(new("查看正在运行的规则", () => OpenActiveRules(this, args)));
             choices.Add(new(_worker.Paused ? "继续观察" : "暂停观察", () => CommandWorker(PauseWorker, args)));
             if (!_worker.Paused)
             {

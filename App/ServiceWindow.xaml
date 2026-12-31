@@ -37,7 +37,7 @@
                     <StackPanel>
                         <TextBlock TextWrapping="Wrap" Text="1. 停止 2.x 和 Next 用户后台。使用独立的 ServiceSetup 安装包，以管理员身份部署服务。普通安装包不含此步骤。" />
                         <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Text="2. 在服务管理器中打开 EverDefault Next 的属性。登录选项卡中选择与桌面相同的标准用户，在 Windows 中完成身份验证。初始 LocalService 账户无法访问你的个人规则。" />
-                        <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Text="3. 按需选择手动或自动启动。启动服务后，回到后台页刷新，选择要观察的版本。服务仅观察，主动修复需使用普通用户进程。" />
+                        <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Text="3. 按需选择手动或自动启动。启动服务后，回到后台页刷新，再到「我的规则」开始观察。服务仅观察，主动修复需使用普通用户进程。" />
                         <TextBlock TextWrapping="Wrap" Margin="0,12,0,0" Text="4. 升级或卸载前先停止服务，再从 Windows 已安装的应用中卸载 EverDefault Next Service。个人规则和旧版会保留。" />
                     </StackPanel>
                 </Border>

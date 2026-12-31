@@ -14,7 +14,7 @@
         </ResourceDictionary>
     </Window.Resources>
     <DockPanel Margin="18">
-        <TextBlock DockPanel.Dock="Top" Text="搜索命令或当前规则库" Style="{StaticResource SectionHeader}" />
+        <TextBlock DockPanel.Dock="Top" Text="搜索命令或当前规则" Style="{StaticResource SectionHeader}" />
         <TextBox DockPanel.Dock="Top" x:Name="Query" Padding="8" Margin="0,12" TextChanged="OnQuery"
                  AutomationProperties.Name="搜索命令或规则" />
         <TextBlock DockPanel.Dock="Bottom" Text="↑ ↓ 选择      Enter 执行      Esc 取消" Style="{StaticResource Hint}" Margin="0,12,0,0" />

@@ -19,12 +19,12 @@ public partial class MainWindow
         var protection = state?.Protection;
         var count = protection?.Armed.Length ?? 0;
         SideMode.Text = count > 0 ? $"保护中 · {count} 条" :
-            state?.Version == null ? "离线预览" : state.Paused ? "已暂停" : "只读观察";
+            state == null ? "未连接后台" : state.Version == null ? "未开始观察" : state.Paused ? "已暂停" : "只读观察";
         ProtectionCount.Text = protection == null ? "未连接" :
             $"保护中 {count} 条    ·    已记住 {protection.Remembered.Length} 条    ·    可撤销 {protection.Pending} 项";
         ProtectionInfo.Text = protection switch
         {
-            null => "启动并启用版本后，可逐条授权修复当前用户的普通应用偏好。",
+            null => "选中应用偏好后，可以单独授权自动还原。",
             { JournalFault: true } => "撤销记录校验失败。请保留文件，排查后重新启动后台。",
             { Available: false } => "请使用未提升权限的普通用户后台。系统服务和管理员进程仅可观察。",
             { Message: not null } => protection.Message,
@@ -39,7 +39,7 @@ public partial class MainWindow
     private async void OpenActiveRules(object sender, RoutedEventArgs args)
     {
         if (_worker?.Version is not string version) return;
-        await RunAsync("正在校验活动版本…", () => LocalReport(_archive.Load(version)), report =>
+        await RunAsync("正在打开运行中的规则…", () => LocalReport(_archive.Load(version)), report =>
             ShowActiveReport(version, report));
     }
 
@@ -79,7 +79,7 @@ public partial class MainWindow
             row.State != ReviewState.Ready ? row.Reason : rule switch
         {
             DefaultAppRule => "仅观察默认应用。发生变化后，需要在 Windows 设置中手动改回。",
-            NameSpaceRule => "仅观察资源管理器入口。手动移除与恢复请使用主页的入口管理。",
+            NameSpaceRule => "仅观察资源管理器入口。手动移除与恢复请到「添加规则」管理入口。",
             _ when rule.Mode == RuleMode.Manual => "手动规则仅在请求时检查，不能持续保护。",
             _ when rule.Mode == RuleMode.Schedule => $"每 {Math.Max(5, rule.IntervalSeconds)} 秒检查一次。",
             _ => Live ? "实时检查应用偏好。" : "启用后实时检查应用偏好。"
@@ -98,14 +98,14 @@ public partial class MainWindow
         var reason = rule switch
         {
             DefaultAppRule => "逐项查看当前生效的应用，打开 Windows 设置改回后，返回这里自动复查。",
-            NameSpaceRule => Live ? "" : "点击上方「启用观察」即可开始。",
+            NameSpaceRule => Live ? "" : "开始观察后，Next 会自动检查入口变化。",
             _ when !restore => "当前只记录变化。要恢复普通偏好，点「编辑」选择还原并确认目标。",
             _ when row.State is ReviewState.Paused or ReviewState.Conflict or ReviewState.Blocked or ReviewState.Disabled
                 => "请先处理上方提示，再启用保护。",
             _ when state is { JournalFault: true } => "无法核对撤销记录，请检查后台状态。",
             _ when _worker != null && state is not { Available: true } => "服务或管理员进程仅可观察。请使用普通用户后台。",
             _ when state?.JournalVersion != null && state.JournalVersion != _editionVersion =>
-                "在「后台与保护」中撤销或保留另一版本的修复后，才能继续。",
+                "在「后台与保护」中撤销或保留之前的修复后，才能继续。",
             _ when rule is CustomRegistryRule { MatchType: ValueMatchType.AnyChange } &&
                 !_report!.Data.Baselines.Any(b => b.RuleId == rule.Id) => "请先采集当前偏好作为基线。",
             _ => Offer(rule).Rejection
@@ -313,7 +313,7 @@ public partial class MainWindow
             choice.Children.Add(new TextBlock
             {
                 Style = (Style)FindResource("Hint"), Margin = new Thickness(18,5,0,0), FontSize = 13,
-                Text = "默认仅本次后台运行有效。勾选后，本机当前用户再次启动后台时，会核对规则版本并恢复保护。暂停、切换版本或手动停止后台会清除授权。\n" +
+                Text = "默认仅本次后台运行有效。勾选后，本机当前用户再次启动后台时，会重新核对规则并恢复保护。暂停、替换规则或手动停止后台会清除授权。\n" +
                     "要在重启电脑后自动恢复，请在「设置」开启「登录 Windows 时打开桌面端」。"
             });
             Grid.SetRow(choice, 2);
@@ -339,7 +339,7 @@ public partial class MainWindow
             review = result;
             Status.Text = result.Goals.Count == 0
                 ? "没有可核对的关联。请检查规则是否已启用、暂停、配置无效或存在冲突。"
-                : $"当前规则库有 {result.Goals.Count} 项可核对的关联。";
+                : $"当前列表有 {result.Goals.Count} 项可核对的关联。";
         });
         if (review != null && review.Goals.Count > 0 && !_closed && _report == snapshot)
             await PresentForm(new AssociationPage(review));

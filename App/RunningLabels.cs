@@ -39,11 +39,12 @@ public partial class MainWindow
         var excluded = (state?.SplitDefaults ?? _preferences.SplitDefaults)
             ? _report.Data.Rules.OfType<DefaultAppRule>().Select(r => r.Id).ToHashSet() : null;
         Rules.Tag = new RunningLabels.Snapshot(state, manual, excluded);
-        var running = state == null ? "尚未启用" : state.Paused ? "已暂停" :
-            state.Protection?.Armed.Length > 0 ? $"保护中 {state.Protection.Armed.Length} 条" : "只读观察";
-        var scope = excluded == null ? "" : $"   ·   分工跳过 {excluded.Count} 条";
-        Summary.Text = $"{running}{scope}   ·   {_report.TargetSystem}   ·   {EditionName(id)}";
-        UseLibrary.Content = state == null ? "启用观察" : state.Paused ? "继续观察" : "立即检查";
+        UpdateRuleContext();
+        Summary.Text = RuleWorkspace.Summary(_worker, Live, excluded?.Count ?? 0);
+        UseLibrary.Content = RuleWorkspace.Button(_worker, Live);
+        UseLibrary.Visibility = System.Windows.Visibility.Visible;
+        if (!Live && _worker?.Version == null && !_report.Data.Rules.Any(r => r.Enabled))
+            Summary.Text = _report.Data.Rules.Count == 0 ? "还没有规则，选择「添加规则」开始。" : "所有规则均已停用";
         UseLibrary.IsEnabled = state != null || _report.Data.Settings?.MonitoringEnabled == true &&
             _report.Rows.Any(r => excluded?.Contains(r.Id) != true && r.State is ReviewState.Ready or ReviewState.Review);
         UseLibrary.ToolTip = !UseLibrary.IsEnabled

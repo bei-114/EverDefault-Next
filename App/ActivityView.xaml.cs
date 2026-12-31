@@ -73,7 +73,7 @@ public partial class ActivityView : UserControl
         ExportButton.IsEnabled = _visible.Count != 0;
         Empty.Visibility = _visible.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         Empty.Text = _readFailed ? "无法读取活动记录，请检查文件完整性和访问权限后刷新。" :
-            _history.Count == 0 ? "暂无记录。启用版本后，后台会记录重要变化。" : "没有匹配的记录，请调整筛选条件。";
+            _history.Count == 0 ? "暂无记录。开始观察后，Next 会在这里记录重要变化。" : "没有匹配的记录，请调整筛选条件。";
         Status.Text = _readFailed ? "本次操作未完成。" : $"已显示 {_visible.Count} 条，共 {_history.Count} 条记录。";
     }
 

@@ -214,7 +214,7 @@ public partial class SettingsView : UserControl
                 ? "Next 将跳过全部默认应用规则。2.x 运行时，Next 会检查其本机规则文件，只有全部为默认应用类型才允许分工。不会修改 2.x 或新增保护授权。"
                 : "恢复独占模式。2.x 后台运行时，Next 将拒绝启用。";
             if (MessageBox.Show(Window.GetWindow(this), detail +
-                "\n\n切换会停止 Next 当前正在运行的观察并清除其保护授权，保留撤销记录。之后请重新启用需要的版本。",
+                "\n\n切换会停止 Next 当前正在运行的观察并清除其保护授权，保留撤销记录。之后请回到「我的规则」重新开始观察。",
                 "确认更改后台分工", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
         }

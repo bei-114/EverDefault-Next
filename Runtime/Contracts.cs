@@ -39,9 +39,12 @@ public enum WorkerAction
     Status, Activate, Pause, Resume, Check, ReturnToLegacy, Stop,
     Protect, Disarm, RepairOnce, Undo, KeepChanges, PauseHour, PauseRule, ResumeRule,
     // Appended to keep the v3 wire values stable. Older workers reject new actions.
-    ProtectRemembered, ForgetRule
+    ProtectRemembered, ForgetRule, ApplyEdits
 }
 public sealed record WorkerRequest(WorkerAction Action, Guid Revision = default, string? Version = null,
-    [property: System.Text.Json.Serialization.JsonRequired] int Protocol = 3, Guid RuleId = default);
+    [property: System.Text.Json.Serialization.JsonRequired] int Protocol = 3, Guid RuleId = default)
+{
+    public string? BasedOn { get; init; }
+}
 public sealed record WorkerReply(WorkerStatus? Status, string? Error = null,
     [property: System.Text.Json.Serialization.JsonRequired] int Protocol = 3);
